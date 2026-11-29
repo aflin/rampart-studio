@@ -3,13 +3,17 @@
   POST /generate   {"id"?, "width", "height", "steps"?, "alpha"?, "refs"?, "ref_mp"?,
                     "init"?, "init_t"?, "via"?: [{"width", "height"}], "via_t"?,
                     "box"?: [x, y, w, h], "margin"?, "box_mp"?, "pin"?,
-                    "images": [{"prompt", "seed"}, ...]}                            -> {"id"}
+                    "model"?, "images": [{"prompt", "seed"}, ...]}                -> {"id"}
                    box: edit only that part of refs[0] (its size then sets width and height;
                    the saved image is refs[0] with the edited box pasted in)
+                   model: one of --models (default: the one loaded); /status reports it, and
+                   "loading" while the engine switches to it
+  GET  /info                                                        -> loop load, the models and which is loaded
   GET  /status?id=ID                                                -> request state, per-image progress, files
   POST /import     {"name": "upload_<uuid>"}  (a file in --out)  -> {"file", "width", "height"}
   POST /cancel     {"id"}
-  GET  /info                                                        -> loop load
+  POST /load       {"model"}  load it as soon as nothing else is waiting or running; requests
+                   without a model then use it
   GET  /image?name=img_00001_.png                                   -> the PNG
 
 Files are written to --out as img_NNNNN_.png.  References and init images are file names in --out or --refs.
@@ -124,6 +128,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"id": self.engine.submit(body)})
             if url.path == "/import":
                 return self._send(200, self.engine.import_upload(str(body.get("name", ""))))
+            if url.path == "/load":
+                self.engine.want(str(body.get("model", "")))
+                return self._send(200, {"ok": True})
             if url.path == "/cancel":
                 return self._send(200, {"canceled": self.engine.cancel(str(body.get("id", "")))})
         except (ValueError, KeyError, TypeError) as error:
@@ -143,6 +150,11 @@ def main():
     p.add_argument("--out", default=os.path.join(ROOT, "web_server", "data", "ris", "images"))
     p.add_argument("--refs", action="append", default=[], help="extra directory references may come from")
     p.add_argument("--device", default="cuda")
+    p.add_argument("--models", default="klein",
+                   help="the models installed, comma-separated, the first loaded at start: klein (FLUX 3 Image "
+                        "Klein), ming (Ming-Image-0.2-Design, CUDA only); default klein")
+    p.add_argument("--keep-loaded", action="store_true",
+                   help="keep every model loaded once used, instead of one at a time (GPUs with room for them)")
     p.add_argument("--max-active", type=int, default=16, help="images in progress at once (the rest wait in line)")
     p.add_argument("--pass-tokens", type=int, default=3584,
                    help="token budget of one pass, about what keeps the GPU busy: one preview set is ~3300 "
@@ -159,20 +171,40 @@ def main():
                    help="Mac: freed GPU memory MLX keeps for reuse (default 8)")
     args = p.parse_args()
 
-    if MAC:
-        from ris_engine.mlx_engine import MLXEngine
-        log(f"MLX backend, weights: {WEIGHTS}")
-        engine = Handler.engine = MLXEngine(
-            WEIGHTS, args.out, args.refs, args.max_active, args.pass_tokens, log=log,
-            quantize=None if args.quantize == "none" else int(args.quantize), cache_gb=args.cache_gb)
-    else:
+    from ris_engine.base import EngineBase
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    unknown = [m for m in models if m not in ("klein", "ming")]
+    if not models or unknown:
+        p.error(f"--models: give klein and/or ming (got {args.models!r})")
+    if MAC and "ming" in models:
+        p.error("Ming-Image runs on CUDA only, not on a Mac")
+    engine = Handler.engine = EngineBase(args.out, args.refs, args.max_active, args.pass_tokens, log=log,
+                                         keep_loaded=args.keep_loaded)
+    if "klein" in models:
+        if MAC:
+            def load_klein():
+                from ris_engine.mlx_engine import MLXEngine
+                log(f"MLX backend, weights: {WEIGHTS}")
+                return MLXEngine(WEIGHTS, log=log, quantize=None if args.quantize == "none" else int(args.quantize),
+                                 cache_gb=args.cache_gb)
+        else:
+            def load_klein():
+                from ris_engine.engine import Engine
+                log(f"DiT weights: {args.dit or default_dit()}")
+                return Engine(args.dit or default_dit(), args.text_encoder, args.ae, args.device, not args.no_compile,
+                              log=log, gpu_memory=args.gpu_memory, working_memory=args.working_memory)
+        engine.add_model("klein", "FLUX 3 Image Klein", load_klein, can_edit=True)
+    if "ming" in models:
+        def load_ming():
+            from ris_engine.ming.engine import MingEngine
+            weights = os.path.join(ROOT, "weights", "ming-image")
+            log(f"Ming-Image-0.2-Design, weights: {weights}")
+            return MingEngine(weights, args.device, log=log, gpu_memory=args.gpu_memory,
+                              working_memory=args.working_memory)
+        engine.add_model("ming", "Ming-Image", load_ming, can_edit=True)
+    if not MAC:
         make_room_for_cuda(log)
-        from ris_engine.engine import Engine
-        log(f"DiT weights: {args.dit or default_dit()}")
-        engine = Handler.engine = Engine(
-            args.dit or default_dit(), args.text_encoder, args.ae, args.out, args.refs, args.device,
-            args.max_active, args.pass_tokens, not args.no_compile, log=log,
-            gpu_memory=args.gpu_memory, working_memory=args.working_memory)
+    engine.load(models[0])  # now, so a model that cannot load stops the engine before it listens
     server = ThreadingHTTPServer((args.listen, args.port), Handler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()

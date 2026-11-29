@@ -13,7 +13,7 @@ from safetensors.torch import load_file
 
 from . import fp8, int8
 from .autoencoder import AutoEncoder, latent_ids
-from .base import IMAGE_ROPE_SCALE, EngineBase, noise, reference_image, start_tokens
+from .base import IMAGE_ROPE_SCALE, Model, noise, reference_image, start_tokens
 from .dit import DiT, Sample, rope_table
 from .stream import STREAM_SLOTS, GiB, tensor_bytes
 from .text_encoder import TextEncoder
@@ -53,15 +53,15 @@ def to_tensor(image):
     return torch.from_numpy(np.asarray(image)).permute(2, 0, 1).float() / 127.5 - 1.0
 
 
-class Engine(EngineBase):
+class Engine(Model):
     """gpu_memory: GB this engine may use on its GPU (default: what is free when it starts, less
     a margin), of which working_memory GB is kept for activations (enough for 4 MP).  What does
     not fit in the rest streams from CPU memory: the image model's blocks are placed on the GPU
     first, since every step needs them, then the text encoder's layers, needed once per prompt."""
 
-    def __init__(self, dit_path, text_encoder_path, ae_path, out_dir, ref_dirs=(), device="cuda",
-                 max_active=16, pass_tokens=3584, compile=True, log=print, gpu_memory=None, working_memory=2.5):
-        super().__init__(out_dir, ref_dirs, max_active, pass_tokens, log)
+    def __init__(self, dit_path, text_encoder_path, ae_path, device="cuda", compile=True, log=print,
+                 gpu_memory=None, working_memory=2.5):
+        super().__init__(log)
         self.device = device
         t0 = time.time()
         free, total = torch.cuda.mem_get_info(device)
@@ -141,6 +141,12 @@ class Engine(EngineBase):
         if isinstance(error, torch.OutOfMemoryError):
             return "Not enough GPU memory for this image size here; try a smaller size."
         return super()._error_message(error)
+
+    def close(self):
+        for stream in (getattr(self.dit, "block_stream", None), self.text_encoder.stream):
+            if stream is not None:
+                stream.close()
+        torch._dynamo.reset()  # compiled graphs hold on to the model
 
     def _encode_image(self, image):
         return self.ae.encode(to_tensor(image).to(self.device))[0]

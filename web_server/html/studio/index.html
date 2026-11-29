@@ -56,6 +56,12 @@ textarea { width: 100%; min-height: 84px; resize: vertical; border: 0; outline: 
 .toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
 .toggle[hidden] { display: none; }
 .toggle.off { opacity: .45; }
+select.model { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 13px; }
+.modelstate { font-size: 12px; color: var(--muted); }
+.modelstate.busy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px;
+  border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
 input.seed { width: 150px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
   background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
 .spacer { flex: 1; }
@@ -149,13 +155,16 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
 <body>
 <div class="wrap">
   <div class="head">
-    <h1>Rampart Image Studio <span>FLUX 3 Image Klein · INT8</span></h1>
+    <h1>Rampart Image Studio <span id="modelName">FLUX 3 Image Klein</span></h1>
     <button class="themebtn" id="theme" type="button"></button>
   </div>
 
   <form class="composer" id="form">
     <textarea id="prompt" placeholder="Describe the image you want…" autofocus></textarea>
     <div class="controls">
+      <div class="group" id="modelGroup" hidden><span class="label">Model</span>
+        <select class="model" id="model" title="The model for new images, edits and upscales. Choosing one loads it once the images in progress are done, which takes a few seconds."></select>
+        <span class="modelstate" id="modelState" role="status"></span></div>
       <div class="group"><span class="label">Mode</span>
         <div class="chips" id="modes"></div></div>
       <div class="group"><span class="label">Shape</span>
@@ -198,14 +207,15 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   var MODES = [["preview", "4 previews"], ["full", "Full size"]];
   var ASPECTS = ["1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16"];
   var SIZES = [["1", "1 MP"], ["2", "2 MP"], ["4", "4 MP"]];
-  /* how long an upscale to SIZE MP takes on this machine, for the button hints: the median of
-     the last five finished the same way (from a preview, which runs more steps and goes through
+  /* how long an upscale to SIZE MP takes on this machine with a model, for the button hints: the
+     median of the last five finished the same way (from a preview, which runs more steps and goes through
      1 MP for bigger sizes, or from a full-size image), or null before there is one */
-  function upscaleSecs(size, fromPreview) {
+  function upscaleSecs(size, fromPreview, model) {
     var t = [];
     for (var i = 0; i < jobs.length && t.length < 5; i++) {
       var j = jobs[i];
       if (j.kind === "upscale" && j.state === "done" && j.size === size && j.created && j.finished
+          && (j.model || "klein") === model   // images from before models were recorded are Klein's
           && (j.initT > 0.9) === fromPreview) t.push((j.finished - j.created) / 1000);
     }
     if (!t.length) return null;
@@ -218,6 +228,16 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   var prefs = { mode: "preview", aspect: "1:1", size: "1", upsample: true, variety: true };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || "{}")); } catch (e) {}
   function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {} }
+
+  /* the models installed ({name, label, can_edit}), from the engine; the chosen one is prefs.model */
+  var MODELS = [];
+  function modelInfo(name) { return MODELS.filter(function (m) { return m.name === name; })[0] || null; }
+  function selectedModel() { return modelInfo(prefs.model) || MODELS[0] || null; }
+  function modelLabel(name) { var m = modelInfo(name); return m ? m.label : name; }
+  function showModel() {
+    var m = selectedModel();
+    if (m) $("modelName").textContent = m.label;
+  }
 
   function chips(el, items, key, onchange) {
     items.forEach(function (it) {
@@ -364,8 +384,10 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   function submit() {
     var prompt = $("prompt").value.trim();
     if (!prompt) { showError("Enter a prompt first."); return; }
+    var m = selectedModel();
     start("generate.json", { prompt: prompt, mode: prefs.mode, aspect: prefs.aspect, size: prefs.size,
-                             upsample: prefs.upsample, variety: prefs.variety, seed: $("seed").value.trim() }, "Sending…");
+                             upsample: prefs.upsample, variety: prefs.variety, seed: $("seed").value.trim(),
+                             model: m ? m.name : null }, "Sending…");
   }
 
   function uploadFile(file) {
@@ -436,6 +458,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
           if (!running) { running = true; started = Date.now(); label.textContent = "Generating…"; }
         }
         else if (s.state === "enhancing") label.textContent = "Enhancing prompt…";
+        else if (s.loading) label.textContent = "Loading " + s.loading + "…";
         else label.textContent = "Queued" + (s.ahead ? " (" + s.ahead + " ahead)" : "");
         setTimeout(poll, 700);
       }).catch(function () { if (!canceled) setTimeout(poll, 2000); });
@@ -622,6 +645,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     var b = $("vmeta").querySelector('[data-a="area"]'), note = $("areaNote");
     $("vpic").classList.toggle("selecting", zoomer.selecting);
     if (!b) return;
+    note.hidden = b.disabled;   // the chosen model cannot edit: no area hint either
     if (zoomer.selecting) {
       b.textContent = "Cancel";
       note.textContent = "Drag on the image around what to change.";
@@ -696,36 +720,43 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     var secs = job.finished && job.created ? ((job.finished - job.created) / 1000).toFixed(1) + " s" : "";
     // sizes no bigger than the image (or less than 10% bigger) are shown but grayed out
     var est = {};
-    SIZES.forEach(function (s) { est[s[0]] = upscaleSecs(+s[0], isPreview); });
+    var upModel = selectedModel() ? selectedModel().name : "klein";
+    SIZES.forEach(function (s) { est[s[0]] = upscaleSecs(+s[0], isPreview, upModel); });
     var ups = SIZES.map(function (s) {
       var bigger = isPreview || +s[0] > job.size * 1.1;
       return bigger
         ? '<button class="primary" data-up="' + s[0] + '">' + s[1] + (est[s[0]] ? ' <small>~' + est[s[0]] + 's</small>' : '') + '</button>'
         : '<button class="primary" disabled title="This image is already ' + mpLabel(job) + '">' + s[1] + '</button>';
     }).join("");
-    var editSize = prefs.editSize || "1";
+    // an edit keeps the image's own size unless another is chosen (a preview's nearest is 1 MP)
+    var editSize = SIZES.reduce(function (best, s) {
+      return Math.abs(Math.log(+s[0] / (job.size || 1))) < Math.abs(Math.log(+best / (job.size || 1))) ? s[0] : best;
+    }, SIZES[0][0]);
     var editSizes = SIZES.map(function (s) {
       return '<button type="button" class="chip" data-es="' + s[0] + '" aria-pressed="' + (s[0] === editSize) + '">' + s[1] + '</button>';
     }).join("");
     var what = isPreview ? "preview" : "image";
+    var editModel = selectedModel(), canEdit = !editModel || editModel.can_edit;
     var name = isPreview ? "ris-" + job.seed + "-" + (index + 1) : job.seed != null ? "ris-" + job.seed : f.replace(/\.png$/, "");
     $("vmeta").innerHTML =
       '<div class="sec"><div class="k">Upscale this ' + what + '</div>' +
         (needsDescription && ups.indexOf("data-up") >= 0 ? '<input class="desc" id="desc" placeholder="Describe the image (optional, helps the upscale)">' : '') +
         '<div class="actions">' + ups + '</div></div>' +
       '<div class="sec editsec"><div class="k">Edit this ' + what + '</div>' +
-      '<textarea id="editPrompt" placeholder="Describe the change, e.g. make it night time"></textarea>' +
-      '<div class="actions"><button data-a="area">Select area</button></div>' +
+      (canEdit ? '' : '<p class="note">' + esc(editModel.label) + ' cannot edit images yet. To edit, choose another model in the Model box.</p>') +
+      '<textarea id="editPrompt" placeholder="Describe the change, e.g. make it night time"' + (canEdit ? '' : ' disabled') + '></textarea>' +
+      '<div class="actions"><button data-a="area"' + (canEdit ? '' : ' disabled') + '>Select area</button></div>' +
       '<p class="note" id="areaNote"></p>' +
       '<div class="chips">' + editSizes + '</div>' +
-      '<div class="actions"><button class="primary" data-a="edit">Edit</button></div></div>' +
+      '<div class="actions"><button class="primary" data-a="edit"' + (canEdit ? '' : ' disabled') + '>Edit</button></div></div>' +
       '<div class="sec">' +
       (isUpload ? '<div class="k">Uploaded image</div><p>' + esc(job.filename || f) + '</p>'
                 : '<div class="k">' + (isEdit ? "Prompt used for this edit" : "Prompt") + '</div><p>' + esc(job.prompt || "—") + '</p>') +
       (caption && caption !== job.prompt ? '<details><summary>' + (job.upsample ? "Enhanced prompt" : "Caption") + (job.captions ? " (this preview's own)" : "") + '</summary><p>' + esc(caption) + '</p></details>' : '') +
       '<div class="k">Details</div><p>' +
         (isPreview ? "Preview " + (index + 1) + " of " + job.files.length + " · " : KIND_LABEL[job.kind] ? KIND_LABEL[job.kind] + " · " : "") +
-        job.width + "×" + job.height + (job.seed != null ? " · seed " + job.seed : "") + (secs && !isUpload ? " · " + secs : "") + '</p>' +
+        job.width + "×" + job.height + (job.seed != null ? " · seed " + job.seed : "") + (secs && !isUpload ? " · " + secs : "") +
+        (job.model && !isUpload ? " · " + esc(modelLabel(job.model)) : "") + '</p>' +
       '<div class="actions">' +
         (isUpload || isEdit ? '' : '<button data-a="reuse">Use prompt</button><button data-a="seed">Use prompt + seed</button>') +
         '<a href="' + src(f, job) + '" download="' + name + '.png">Download</a>' +
@@ -733,7 +764,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
       '</div></div>';
     $("vmeta").querySelectorAll(".chip[data-es]").forEach(function (c) {
       c.onclick = function () {
-        prefs.editSize = c.dataset.es; savePrefs();
+        editSize = c.dataset.es;
         $("vmeta").querySelectorAll(".chip[data-es]").forEach(function (o) { o.setAttribute("aria-pressed", o === c); });
       };
     });
@@ -750,7 +781,8 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
         } else if (a === "edit") {
           var instruction = $("editPrompt").value.trim();
           if (!instruction) { $("editPrompt").focus(); $("editPrompt").placeholder = "Describe the change first"; return; }
-          var body = { id: job.id, index: index, prompt: instruction, size: prefs.editSize || "1" };
+          var body = { id: job.id, index: index, prompt: instruction, size: editSize,
+                       model: editModel ? editModel.name : null };
           if (area) body.box = [Math.round(area.x), Math.round(area.y), Math.round(area.w), Math.round(area.h)];
           closeViewer();
           start("edit.json", body, area ? "Editing area…" : "Editing…");
@@ -804,6 +836,54 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
   });
 
+  /* The Model box shows the engine's model: the one chosen last (by anyone using this Studio), or
+     the one loaded.  Choosing one asks the engine to load it once the images in progress are done;
+     until it is loaded, the status beside the box says so. */
+  var modelWatch = null;
+  function setModelState(text, busy) {
+    var el = $("modelState");
+    el.textContent = text; el.classList.toggle("busy", !!busy);
+    clearTimeout(el.fade);
+    if (text && !busy) el.fade = setTimeout(function () { el.textContent = ""; }, 4000);
+  }
+  function watchModel() {
+    clearTimeout(modelWatch);
+    get("models.json").then(function (r) {
+      var want = prefs.model, label = modelLabel(want), m = modelInfo(want);
+      var loaded = (r.models || []).some(function (x) { return x.name === want && x.loaded; });
+      if (r.loading === want || (!loaded && r.wanted === want)) {
+        setModelState("Switching to " + label + "…", true);   // loading, or waiting for the images in progress
+        modelWatch = setTimeout(watchModel, 1000);
+      } else if (loaded) {
+        setModelState(label + " ready", false);
+      } else if (r.wanted && r.wanted !== want) {   // someone chose another model since
+        loadModels();
+      } else {
+        setModelState(m ? label + " could not be loaded; see engine/engine.log on the server" : "", false);
+      }
+    }).catch(function () { modelWatch = setTimeout(watchModel, 2000); });
+  }
+  $("model").onchange = function () {
+    prefs.model = this.value; savePrefs(); showModel();
+    setModelState("Switching to " + modelLabel(prefs.model) + "…", true);
+    post("load.json", { model: prefs.model }).then(function (r) {
+      if (r.error) { setModelState("", false); showError(r.error); return; }
+      watchModel();
+    });
+  };
+  function loadModels() {
+    get("models.json").then(function (r) {
+      MODELS = r.models || [];
+      prefs.model = r.wanted || r.current || (MODELS[0] && MODELS[0].name);
+      $("model").innerHTML = MODELS.map(function (m) {
+        return '<option value="' + esc(m.name) + '"' + (m.name === prefs.model ? " selected" : "") + '>' + esc(m.label) + '</option>';
+      }).join("");
+      $("modelGroup").hidden = MODELS.length < 2;
+      showModel();
+      if (r.loading || (r.wanted && !MODELS.some(function (m) { return m.name === r.wanted && m.loaded; }))) watchModel();
+    }).catch(function () {});
+  }
+  loadModels();
   loadGallery();
 })();
 </script>

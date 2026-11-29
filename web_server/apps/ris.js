@@ -100,11 +100,17 @@ function updateJob(job) {
    renders PREVIEW_COUNT images, anything else one.  job.init: an image to start from, scaled to
    the job's size and noised to job.initT (upscales); job.ref: a reference image, resized to
    job.refMp megapixels first (edits). */
+/* the model a request names ("klein", "ming", ...), or null: the engine then uses the loaded one */
+function modelName(v) {
+    return typeof v === "string" && /^[a-z0-9_-]{1,32}$/.test(v) ? v : null;
+}
+
 function submit(job, captions) {
     var n = job.kind === "preview" ? PREVIEW_COUNT : 1, images = [];
     for (var i = 0; i < n; i++)
         images.push({prompt: captions[Math.min(i, captions.length - 1)], seed: job.seed + i});
     var spec = {id: job.id, width: job.width, height: job.height, images: images};
+    if (job.model) spec.model = job.model;
     if (job.init) {
         spec.init = job.init;
         spec.init_t = job.initT;
@@ -156,7 +162,7 @@ function generate(req) {
     if (isNaN(seed) || seed < 0) seed = Math.floor(Math.random() * 281474976710656);
 
     var job = {id: uuid4(), kind: kind, prompt: prompt, aspect: aspect, size: mp, width: wh[0], height: wh[1],
-               seed: seed, upsample: !!p.upsample, created: Date.now(), state: "queued"};
+               seed: seed, upsample: !!p.upsample, model: modelName(p.model), created: Date.now(), state: "queued"};
     var reply = {json: {id: job.id, seed: seed, width: wh[0], height: wh[1]}};
 
     if (!job.upsample) {
@@ -279,7 +285,7 @@ function edit(req) {
     // the image as reference, at its own size up to 1 MP (previews at 0.25 MP, which kept their framing best)
     var job = {id: uuid4(), kind: "edit", parent: parent.id, ref: src, refMp: Math.min(1, Math.max(0.25, parent.size || 1)),
                prompt: prompt, aspect: parent.aspect, ratio: parent.ratio, size: mp, width: wh[0], height: wh[1],
-               seed: seed, created: Date.now(), state: "queued"};
+               seed: seed, model: modelName(p.model), created: Date.now(), state: "queued"};
     // a box: only that part of the image changes, and the result keeps the image's own size
     var box = Array.isArray(p.box) && p.box.length === 4 ? p.box.map(Number) : null;
     if (box && box.every(isFinite)) {
@@ -341,6 +347,7 @@ function status(req) {
     }
     if (res.status !== 200) return {status: 502, json: {error: engineError(res, "The image engine is not answering.")}};
     var st = JSON.parse(res.text);
+    if (st.model) job.model = st.model;   // an upscale runs on the model loaded when it arrived
     if (st.state === "done") {
         job.state = "done";
         job.files = st.files;
@@ -352,7 +359,7 @@ function status(req) {
         fail(job, st.error || "Generation failed");
         return {json: job};
     }
-    return {json: {id: job.id, state: st.state, ahead: st.position || 0}};
+    return {json: {id: job.id, state: st.state, ahead: st.position || 0, loading: st.loading || null}};
 }
 
 function gallery(req) {
@@ -408,6 +415,27 @@ function cancel(req) {
     return {json: {ok: true}};
 }
 
+/* Studio's model choice: the engine loads it as soon as it is free, and an upscale then uses it */
+function loadModel(req) {
+    var p = req.postData.content || {};
+    var name = modelName(p.model);
+    if (!name) return {status: 400, json: {error: "No model given."}};
+    var res = curl.fetch(ENGINE + "/load", {postJSON: {model: name}, maxTime: 10});
+    var body = {};
+    try { body = JSON.parse(res.text); } catch (e) {}
+    if (res.status !== 200) return {status: res.status ? 400 : 502, json: {error: body.error || engineError(res, "The image engine is not answering.")}};
+    return {json: {ok: true}};
+}
+
+/* the models the engine has installed, which is loaded, and which is being loaded */
+function models(req) {
+    var res = curl.fetch(ENGINE + "/info", {maxTime: 10});
+    if (res.status !== 200) return {status: 502, json: {error: engineError(res, "The image engine is not answering.")}};
+    var info = JSON.parse(res.text);
+    return {json: {models: info.models || [], current: info.current || null, wanted: info.wanted || null,
+                   loading: info.loading || null}};
+}
+
 function page(req) {
     return {html: "@" + serverConf.htmlRoot + "/studio/index.html"};
 }
@@ -423,5 +451,7 @@ module.exports = {
     "/gallery.json":  gallery,
     "/image.png":     image,
     "/delete.json":   del,
-    "/cancel.json":   cancel
+    "/cancel.json":   cancel,
+    "/models.json":   models,
+    "/load.json":     loadModel
 };

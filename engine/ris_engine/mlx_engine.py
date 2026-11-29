@@ -17,7 +17,7 @@ from mflux.models.flux3.latent_creator.flux3_reference_images import Flux3Refere
 from mflux.models.flux3.model.flux3_text_encoder.prompt_encoder import Flux3PromptEncoder
 from mflux.models.flux3.variants import Flux3Klein
 
-from .base import EngineBase, noise, reference_image, start_tokens
+from .base import Model, noise, reference_image, start_tokens
 
 GiB = 1 << 30
 
@@ -27,14 +27,13 @@ def to_array(image):
     return mx.array(Flux3ReferenceImages.to_array(image))
 
 
-class MLXEngine(EngineBase):
+class MLXEngine(Model):
     """quantize: bits for the transformer and text encoder weights (8: same speed as 16-bit on an
     M1 Ultra, half the memory).  cache_gb: how much freed GPU memory MLX keeps for reuse; it grows to
     the working set otherwise (about 30 GB at 4 MP), crowding other programs on a shared Mac."""
 
-    def __init__(self, model_path, out_dir, ref_dirs=(), max_active=16, pass_tokens=3584, log=print,
-                 quantize=8, cache_gb=8.0, warm_up=True):
-        super().__init__(out_dir, ref_dirs, max_active, pass_tokens, log)
+    def __init__(self, model_path, log=print, quantize=8, cache_gb=8.0, warm_up=True):
+        super().__init__(log)
         mx.set_cache_limit(int(cache_gb * GiB))
         t0 = time.time()
         self.model = Flux3Klein(quantize=quantize, model_path=model_path, compute_precision=mx.float16)

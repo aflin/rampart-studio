@@ -13,6 +13,8 @@
 #                            both when run in a terminal; 0.0.0.0 listens on every interface)
 #   ./setup.sh --engine-gpu 1 --enhancer-gpu 0   with several NVIDIA GPUs, which runs what, without
 #                            asking (the enhancer may be split across several: --enhancer-gpu 0,2)
+#   ./setup.sh --models klein|ming|both   the image models to install, without asking (setup.sh
+#                            asks in a terminal on Linux; Ming-Image runs on NVIDIA GPUs only)
 #   RAMPART=/path/to/bin/rampart ./setup.sh    use that rampart
 #   RAMPART_INSTALLER=URL ./setup.sh           fetch rampart's installer script from URL
 #                                              (default https://get.rampart.dev/)
@@ -27,7 +29,7 @@ ROOT=$PWD
 # compiled bytecode goes into the project, never next to rampart's python (as engine/engine.sh)
 export PYTHONPYCACHEPREFIX=$ROOT/engine/pycache
 
-PYTHON=1 WEIGHTS=1 VERIFY=0 FP8=0 OWN_RAMPART=0 OPT_PORT= OPT_HOST= OPT_ENGINE_GPU= OPT_ENHANCER_GPU=
+PYTHON=1 WEIGHTS=1 VERIFY=0 FP8=0 OWN_RAMPART=0 OPT_PORT= OPT_HOST= OPT_ENGINE_GPU= OPT_ENHANCER_GPU= OPT_MODELS=
 while [ $# -gt 0 ]; do
     case $1 in
         --no-python)  PYTHON=0 ;;
@@ -38,14 +40,16 @@ while [ $# -gt 0 ]; do
         --port=*)     OPT_PORT=${1#*=} ;;
         --host=*)     OPT_HOST=${1#*=} ;;
         --engine-gpu=*)   OPT_ENGINE_GPU=${1#*=} ;;
+        --models=*)       OPT_MODELS=${1#*=} ;;
         --enhancer-gpu=*) OPT_ENHANCER_GPU=${1#*=} ;;
-        --port|--host|--engine-gpu|--enhancer-gpu)
+        --port|--host|--engine-gpu|--enhancer-gpu|--models)
             [ $# -gt 1 ] || { echo "$1 needs a value (see --help)" >&2; exit 1; }
             case $1 in
                 --port) OPT_PORT=$2 ;; --host) OPT_HOST=$2 ;;
                 --engine-gpu) OPT_ENGINE_GPU=$2 ;; --enhancer-gpu) OPT_ENHANCER_GPU=$2 ;;
+                --models) OPT_MODELS=$2 ;;
             esac; shift ;;
-        -h|--help)    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)            echo "unknown option: $1 (see --help)" >&2; exit 1 ;;
     esac
     shift
@@ -223,6 +227,45 @@ if [ "$ngpu" -gt 1 ]; then
     else
         echo "GPUs: $gpus_text, unchanged"
     fi
+fi
+
+# --- models -------------------------------------------------------------------------
+# FLUX 3 Image Klein, Ming-Image or both (Studio's Model box switches between them; one is loaded
+# at a time).  Asked in a terminal on Linux with the current choice as the default; Ming-Image
+# needs an NVIDIA GPU, so a Mac has Klein.
+models_name() { case $1 in klein) echo "FLUX 3 Image Klein" ;; ming) echo "Ming-Image" ;; *) echo "FLUX 3 Image Klein and Ming-Image" ;; esac; }
+models_value() {   # an answer -> klein, ming or klein,ming (empty if not one)
+    case $(echo "$1" | tr 'A-Z' 'a-z' | tr -d ' ') in
+        1|klein|flux) echo klein ;; 2|ming) echo ming ;; 3|both|all|klein,ming|ming,klein) echo klein,ming ;;
+    esac
+}
+valid_models() { [ -n "$(models_value "$1")" ]; }
+cur_models=$(conf_get MODELS); cur_models=$(models_value "${cur_models:-klein}"); cur_models=${cur_models:-klein}
+if [ $PLATFORM = mac ]; then
+    [ -z "$OPT_MODELS" ] || [ "$(models_value "$OPT_MODELS")" = klein ] || die "--models: Ming-Image needs an NVIDIA GPU; a Mac has FLUX 3 Image Klein"
+    models=klein
+else
+    [ -z "$OPT_MODELS" ] || valid_models "$OPT_MODELS" || die "--models $OPT_MODELS: give klein, ming or both"
+    models=$(models_value "$OPT_MODELS")
+    if [ -t 0 ] && [ -z "$models" ]; then
+        say "Image models (Enter keeps the value in brackets)"
+        echo "  1  FLUX 3 Image Klein   about 15 GB; generates and edits (FLUX Kommunity License)"
+        echo "  2  Ming-Image           about 25 GB; generates and edits, strong on text and design (MIT)"
+        echo "  3  both                 Studio's Model box switches between them"
+        case $cur_models in klein) d=1 ;; ming) d=2 ;; *) d=3 ;; esac
+        models=$(models_value "$(ask "Install which" "$d" valid_models)")
+    fi
+    models=${models:-$cur_models}
+fi
+old_models=$(conf_get MODELS)
+if [ "$models" != "$old_models" ]; then
+    conf_set MODELS "$models" "image models installed: klein, ming or klein,ming (setup.sh asks)"
+    echo "Models: $(models_name "$models"), saved in studio.conf"
+    if [ -n "$old_models" ] && [ -f web_server/server.pid ] && kill -0 "$(cat web_server/server.pid)" 2>/dev/null; then
+        echo "Rampart Image Studio is running with other models; restart it after setup: ./studio.sh restart"
+    fi
+else
+    echo "Models: $(models_name "$models"), unchanged"
 fi
 
 # --- rampart ------------------------------------------------------------------------
@@ -435,12 +478,19 @@ fetch() {   # sha256 size dest sources...
     return 1
 }
 
+# a manifest file this install needs: in a group it uses, and Klein's own files only with Klein
+wanted() {   # group dest
+    [[ $1 != \#* && $groups == *" $1 "* ]] || return 1
+    case $2 in flux-3-image-klein-pup/*) return 0 ;; flux-3-image-klein*) [[ ,$models, == *,klein,* ]] ;; esac
+}
+
 if [ $WEIGHTS = 1 ]; then
     groups=" common $PLATFORM "
     [ $FP8 = 1 ] && groups+="fp8 "
+    [[ ,$models, == *,ming,* ]] && groups+="ming "
     total=0
     while read -r group sum size dest rest; do
-        [[ $group == \#* || $groups != *" $group "* ]] && continue
+        wanted "$group" "$dest" || continue
         present "$size" "$dest" || total=$((total + size))
     done < weights.manifest
     say "Weights -> weights/ ($((total / 1073741824)) GB to download)"
@@ -450,7 +500,7 @@ if [ $WEIGHTS = 1 ]; then
     fi
     failed=0
     while read -r group sum size dest rest; do
-        [[ $group == \#* || $groups != *" $group "* ]] && continue
+        wanted "$group" "$dest" || continue
         # shellcheck disable=SC2086  # rest is the list of sources
         fetch "$sum" "$size" "$dest" $rest </dev/null || failed=1
     done < weights.manifest

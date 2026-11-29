@@ -10,6 +10,13 @@ The model weights are not part of this software.  FLUX 3 Image Klein weights are
 released by Black Forest Labs under the FLUX Kommunity License; their use is
 governed by that license, not by this one.
 
+The Ming-Image backend in engine/ris_engine/ming/ is adapted from inclusionAI/Ming-Image
+(https://github.com/inclusionAI/Ming-Image), Copyright (c) 2026 inclusionAI, MIT License
+(see LICENSE.ming); its VAE (ming/vae.py) from diffusers' AutoencoderKLQwenImage, Copyright
+2025 The Qwen-Image Team, Wan Team and The HuggingFace Team, Apache License 2.0.  Ming-Image's
+weights are inclusionAI's, MIT licensed, used in Comfy-Org's INT8 repackaging
+(huggingface.co/Comfy-Org/Ming-Image).
+
 RIS Engine uses comfy_kitchen (https://pypi.org/project/comfy-kitchen/, Copyright Comfy Org,
 Apache License 2.0) as an installed library for its INT8 kernels; no comfy_kitchen code is
 included here.  Without it, the engine falls back to its own PyTorch FP8/bf16 code.

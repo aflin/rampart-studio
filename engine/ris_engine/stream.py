@@ -28,8 +28,12 @@ def tensor_bytes(module):
 
 
 class WeightStream:
-    def __init__(self, units, device, slots=STREAM_SLOTS):
+    """lazy: the GPU slots exist only between start() and finish(), for weights used now and then
+    (Ming-Image's text side, once per prompt), so the image steps can use that memory between."""
+
+    def __init__(self, units, device, slots=STREAM_SLOTS, lazy=False):
         self.copy_stream = torch.cuda.Stream(device)
+        self.device, self.n_slots, self.lazy = device, slots, lazy
         tensors = lambda unit: [(owner, name, tensor.data) for owner in unit.modules()
                                 for name, tensor in (*owner._parameters.items(), *owner._buffers.items())
                                 if tensor is not None]
@@ -53,19 +57,40 @@ class WeightStream:
         for refs in self.cpu.values():
             if [t.shape for _, _, t in refs] != [t.shape for _, _, t in first]:
                 raise ValueError("streamed units must have the same layout")
-        self.slots = [[torch.empty_like(cpu, device=device) for _, _, cpu in first] for _ in range(slots)]
+        self.slots = None if lazy else self._new_slots()
         self.idle = [torch.empty(0, dtype=cpu.dtype, device=device) for _, _, cpu in first]
         self.copied = [None] * slots  # event: the slot holds its unit's weights
         self.freed = [None] * slots  # event: the last unit in the slot is done with it
         self.order, self.next_run, self.next_copy = [], 0, 0
 
+    def _new_slots(self):
+        first = next(iter(self.cpu.values()))
+        return [[torch.empty_like(cpu, device=self.device) for _, _, cpu in first] for _ in range(self.n_slots)]
+
+    def finish(self):
+        """A lazy stream's run is over: give its GPU memory back."""
+        if self.lazy and self.slots is not None:
+            torch.cuda.current_stream().wait_stream(self.copy_stream)
+            self.slots, self.copied, self.freed = None, [None] * self.n_slots, [None] * self.n_slots
+
+    def close(self):
+        """Release the pinned CPU memory (before the model holding this stream is dropped)."""
+        if self.host is not None:
+            torch.cuda.synchronize()
+            torch.cuda.check_error(torch.cuda.cudart().cudaHostUnregister(self.host.data_ptr()))
+            self.host = self.cpu = self.slots = None
+
     @property
     def unit_bytes(self):
-        return sum(t.nbytes for t in self.slots[0])
+        return sum(t.nbytes for _, _, t in next(iter(self.cpu.values())))
 
     @property
     def gpu_bytes(self):
-        return len(self.slots) * self.unit_bytes
+        return self.n_slots * self.unit_bytes
+
+    @property
+    def host_bytes(self):
+        return len(self.cpu) * self.unit_bytes
 
     def _attach(self, unit, tensors):
         for (owner, name, _), tensor in zip(self.cpu[unit], tensors):
@@ -78,6 +103,8 @@ class WeightStream:
         """order: the units this run computes, in order (resident ones are skipped)."""
         self.order = [unit for unit in order if unit in self.cpu]
         self.next_run = self.next_copy = 0
+        if self.slots is None:
+            self.slots = self._new_slots()
         for _ in self.slots:
             self._copy_next()
 

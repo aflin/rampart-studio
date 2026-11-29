@@ -1,13 +1,22 @@
 """What every backend of the engine shares: requests and jobs, the queue, the loop that steps active
 jobs, the HTTP-facing calls (submit, status, cancel, info, import_upload) and saving the images.
 
-A backend (engine.Engine on CUDA, mlx_engine.MLXEngine on Apple silicon) loads the models and
-implements four calls on one job or one pass:
+A model (engine.Engine: FLUX 3 Image Klein on CUDA; mlx_engine.MLXEngine: Klein on Apple silicon;
+ming.engine.MingEngine: Ming-Image on CUDA) is a Model: it loads its weights and implements four
+calls on one job or one pass:
   _prepare_job(job)  references, text and starting latents (job.state is already "running")
   _step(batch)       advance every job of the batch by one sampling step (job.step += 1)
   _decode(job)       the finished latents as an (H, W, 3) uint8 array
   _sync()            wait for queued GPU work (for timing)
-and may override _error_message(error) to explain out-of-memory errors.
+and may override _error_message(error) to explain out-of-memory errors, and close() to free what
+it holds outside the GPU allocator (pinned memory) when it is unloaded.
+
+The engine knows the models installed (add_model) and keeps one loaded at a time unless asked to
+keep them all (keep_loaded, for GPUs with room for them).  Each request names its model, or takes
+the one loaded when it arrives (an upscale: no switch for it).  Jobs are prepared first come first
+served: when the oldest waiting job needs another model, the loop finishes the active jobs, then
+unloads the loaded model and loads that one.  Choosing a model in Studio (want) loads it as soon
+as nothing else is waiting or running, and requests without a model go to it from then on.
 
 Each pass of the loop advances a set of jobs by one sampling step.  Which jobs go into a pass:
 whole requests, least remaining work first (credited for time spent waiting, so nothing starves),
@@ -20,6 +29,7 @@ GPU between them.
 
 import collections
 import concurrent.futures
+import gc
 import math
 import os
 import re
@@ -281,8 +291,38 @@ class Request:
         return "canceled" if "canceled" in states else "done"
 
 
+class Model:
+    """One model's backend: what EngineBase hands each job to (see the module docstring)."""
+
+    def __init__(self, log=print):
+        self.log = log
+
+    def _prepare_job(self, job):
+        raise NotImplementedError
+
+    def _step(self, batch):
+        raise NotImplementedError
+
+    def _decode(self, job):
+        raise NotImplementedError
+
+    def _sync(self):
+        pass
+
+    def _error_message(self, error):
+        return str(error) or error.__class__.__name__
+
+    def close(self):
+        pass
+
+
+class ModelInfo:
+    def __init__(self, name, label, load, can_edit):
+        self.name, self.label, self.load, self.can_edit = name, label, load, can_edit
+
+
 class EngineBase:
-    def __init__(self, out_dir, ref_dirs=(), max_active=16, pass_tokens=3584, log=print):
+    def __init__(self, out_dir, ref_dirs=(), max_active=16, pass_tokens=3584, log=print, keep_loaded=False):
         self.out_dir, self.log = out_dir, log
         self.ref_dirs = [os.path.realpath(d) for d in (out_dir, *ref_dirs)]
         self.max_active, self.pass_tokens = max_active, pass_tokens
@@ -306,27 +346,100 @@ class EngineBase:
         self.passes = 0
         self.saver = concurrent.futures.ThreadPoolExecutor(2, thread_name_prefix="png")  # PNG encoding is CPU work
 
+        self.models = {}  # name -> ModelInfo, in the order added (the first is the default)
+        self.loaded = {}  # name -> Model
+        self.loading = None  # the model being loaded, for status()
+        self.current = None  # the model loaded last
+        self.wanted = None  # the model chosen last in Studio: loaded when the loop is free, and what a
+        #                     request without one (an upscale) uses
+        self.keep_loaded = keep_loaded
+
+    def add_model(self, name, label, load, can_edit=True):
+        """load: () -> Model, called in the loop when a job needs the model"""
+        self.models[name] = ModelInfo(name, label, load, can_edit)
+
+    def want(self, name):
+        """Load this model as soon as nothing else is waiting or running (Studio's model choice)."""
+        if name not in self.models:
+            raise ValueError(f"unknown model {name!r}; installed: {', '.join(self.models)}")
+        with self.cond:
+            self.wanted = name
+            self.cond.notify()
+
+    def load(self, name):
+        """Load a model now (at startup, so a failure stops the engine before it listens)."""
+        self.loaded[name] = self.models[name].load()
+        self.current = name
+
     def run(self):
         """The GPU loop; never returns.  Call it from the main thread: compiled code is only
         reused reliably there (from another thread, new batch shapes ran uncompiled, 3x slower)."""
         self._loop()
 
-    # --- the backend ---------------------------------------------------------------
+    # --- the models -----------------------------------------------------------------
 
     def _prepare_job(self, job):
-        raise NotImplementedError
+        self.loaded[job.request.model]._prepare_job(job)
 
     def _step(self, batch):
-        raise NotImplementedError
+        self.loaded[batch[0].request.model]._step(batch)
 
     def _decode(self, job):
-        raise NotImplementedError
+        return self.loaded[job.request.model]._decode(job)
 
     def _sync(self):
-        pass
+        for model in self.loaded.values():
+            model._sync()
 
-    def _error_message(self, error):
-        return str(error) or error.__class__.__name__
+    def _error_message(self, error, job=None):
+        model = self.loaded.get(job.request.model) if job is not None else None
+        return model._error_message(error) if model else (str(error) or error.__class__.__name__)
+
+    def _unload(self, name):
+        model = self.loaded.pop(name)
+        if self.current == name:
+            self.current = None
+        model.close()
+        del model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def _switch(self, name):
+        """Load a model for the oldest waiting job (the loop's thread, nothing active)."""
+        info = self.models[name]
+        with self.cond:
+            self.loading = name
+        message = None
+        try:
+            if not self.keep_loaded:
+                for other in list(self.loaded):
+                    self.log(f"unloading {self.models[other].label}")
+                    self._unload(other)
+            self.log(f"loading {info.label}")
+            model = info.load()
+            with self.cond:
+                self.loaded[name], self.current = model, name
+        except Exception as error:
+            self.log(traceback.format_exc())
+            message = f"{info.label} could not be loaded: {str(error) or error.__class__.__name__}"
+            if isinstance(error, torch.OutOfMemoryError):
+                message = f"{info.label} does not fit in the GPU memory free here; see engine/engine.log"
+        finally:
+            with self.cond:
+                self.loading = None
+        if message is not None:
+            # here, not in the except clause: the error's traceback keeps the half-loaded model alive
+            with self.cond:
+                if self.wanted == name:
+                    self.wanted = None  # not again, until someone chooses it
+                for job in self.queue:
+                    if job.request.model == name:
+                        job.state, job.error = "error", message
+                self.queue = collections.deque(j for j in self.queue if j.state == "queued")
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     # --- client side (any thread) -------------------------------------------------
 
@@ -341,7 +454,13 @@ class EngineBase:
             box = BoxEdit(self._ref_path(spec["refs"][0]), spec["box"], spec.get("margin"),
                           spec.get("box_mp", 1.0), spec.get("pin", True))
             spec = dict(spec, width=box.size[0], height=box.size[1], via=None, init=None)
+        name = spec.get("model") or self.wanted or self.current or next(iter(self.models))
+        if name not in self.models:
+            raise ValueError(f"unknown model {name!r}; installed: {', '.join(self.models)}")
+        if spec.get("refs") and not self.models[name].can_edit:
+            raise ValueError(f"{self.models[name].label} cannot edit images")
         request = Request(spec, rid)
+        request.model = name
         request.box = box
         request.refs = [self._ref_path(r) for r in request.refs]
         if request.init:
@@ -385,11 +504,13 @@ class EngineBase:
             ahead = len({j.request.id for j in (*self.active, *self.queue)
                          if j.request is not request and (j.step > 0 or j.request.created < request.created)})
             width, height = request.sizes[-1]
-            out = {"id": rid, "state": state, "width": width, "height": height,
+            out = {"id": rid, "state": state, "model": request.model, "width": width, "height": height,
                    "steps": sum(len(s) - 1 for s in request.schedules), "jobs": jobs,
                    "files": [j["file"] for j in jobs] if state == "done" else []}
             if state == "queued":
                 out["position"] = ahead
+                if self.loading == request.model:
+                    out["loading"] = self.models[request.model].label
             errors = [j["error"] for j in jobs if j["error"]]
             if errors:
                 out["error"] = errors[0]
@@ -399,7 +520,11 @@ class EngineBase:
         with self.cond:
             return {"active": len(self.active), "queued": len(self.queue), "passes": self.passes,
                     "active_tokens": sum(j.tokens for j in self.active),
-                    "max_active": self.max_active, "pass_tokens": self.pass_tokens}
+                    "max_active": self.max_active, "pass_tokens": self.pass_tokens,
+                    "models": [{"name": m.name, "label": m.label, "can_edit": m.can_edit,
+                                "loaded": m.name in self.loaded} for m in self.models.values()],
+                    "current": self.current, "wanted": self.wanted, "loading": self.loading,
+                    "keep_loaded": self.keep_loaded}
 
     def _new_image_name(self):
         with self.number_lock:
@@ -448,6 +573,8 @@ class EngineBase:
         """Jobs to prepare now, first come first served, up to max_active prepared jobs."""
         admitted = []
         while self.queue and len(self.active) + len(admitted) < self.max_active:
+            if self.queue[0].request.model not in self.loaded:
+                break  # it waits for its model, and the jobs behind it with it
             admitted.append(self.queue.popleft())
         return admitted
 
@@ -470,10 +597,21 @@ class EngineBase:
     def _loop(self):
         while True:
             with self.cond:
-                while not self.queue and not self.active:
+                idle_switch = lambda: (not self.queue and not self.active and self.wanted
+                                       and self.wanted not in self.loaded)
+                while not self.queue and not self.active and not idle_switch():
                     self._expire()
                     self.cond.wait(60)
-                admitted = self._admit()
+                # the oldest waiting job needs a model that is not loaded: switch once nothing is active;
+                # with nothing to do, load the model chosen in Studio
+                switch = (self.queue[0].request.model if self.queue and not self.active
+                          and self.queue[0].request.model not in self.loaded else None)
+                if idle_switch():
+                    switch = self.wanted
+                admitted = [] if switch else self._admit()
+            if switch:
+                self._switch(switch)
+                continue
             for job in admitted:
                 self._run_guarded(job, self._prepare)
             with self.cond:
@@ -524,7 +662,7 @@ class EngineBase:
 
     def _fail(self, job, error):
         if job.state in ("queued", "running"):
-            job.state, job.error = "error", self._error_message(error)
+            job.state, job.error = "error", self._error_message(error, job)
             job.sample = job.x = None
 
     def _expire(self):

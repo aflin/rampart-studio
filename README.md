@@ -1,7 +1,7 @@
 # Rampart Image Studio
 
-A web front end and image server for Black Forest Labs' FLUX 3 Image Klein, running on
-[Rampart](https://rampart.dev):
+A web front end and image server for Black Forest Labs' FLUX 3 Image Klein and inclusionAI's
+Ming-Image, running on [Rampart](https://rampart.dev):
 
 - **Rampart Image Studio** (`web_server/`): a Rampart web app. Prompts are expanded by BFL's
   prompt upsampler LLM through `rampart-llamacpp`, previews come four at a time, and any
@@ -12,6 +12,22 @@ A web front end and image server for Black Forest Labs' FLUX 3 Image Klein, runn
   written in Python and run with Rampart's bundled Python (`python3r`). It loads the models
   once and runs one shared GPU loop that steps several users' images together, so previews
   overtake a large upscale and small jobs batch into one pass.
+
+Two image models can be installed, and Studio's Model box switches between them:
+
+- **FLUX 3 Image Klein** (Black Forest Labs): generates and edits; Linux with an NVIDIA GPU,
+  or an Apple silicon Mac.
+- **Ming-Image-0.2-Design** (inclusionAI, MIT): generates and edits, and is especially good at
+  text, layouts and design; Linux with an NVIDIA GPU of 12 GB or more (on smaller GPUs, or beside
+  the prompt enhancer, much of it streams from CPU memory). Images take about twice as long as
+  Klein's (about 8 s per 1 MP image on an RTX 4070 Ti).
+
+One model is loaded at a time: choosing the other in the Model box unloads the first and loads
+the chosen one as soon as the jobs in progress finish (on an RTX 4070 Ti: Ming-Image in about
+17 s, Klein in about 12 s; Klein's first load after Studio starts takes about a minute, while its
+kernels compile). New images, edits and upscales then use the chosen model. With
+`KEEP_MODELS_LOADED=1` in `studio.conf`, both stay loaded once used, for GPUs with room for both
+(about 24 GB or more).
 
 Everything lives in this directory: the code is in git, while `setup.sh` installs the
 Python packages into `engine/pylib/` and the weights into `weights/`, and uses an installed
@@ -62,6 +78,8 @@ Or from git:
 on (default 127.0.0.1, this machine only; 0.0.0.0 for every interface, so other machines can
 connect). Run again, it offers the current settings and changes only what you change.
 `--port` and `--host` set them without asking, as when it runs without a terminal.
+On Linux it also asks which image models to install, FLUX 3 Image Klein (about 15 GB of
+weights), Ming-Image (about 25 GB) or both; `--models klein|ming|both` answers without asking.
 With more than one NVIDIA GPU it also asks which runs the image engine (one GPU) and which the
 prompt enhancer (one, or several to split it across them), suggesting the GPU with the most
 memory for the engine and another for the enhancer; `--engine-gpu` and `--enhancer-gpu` answer
@@ -115,7 +133,8 @@ type `trainedAlgorithmicMedia` in its XMP metadata. Uploaded images are left as 
       engine.sh              start/stop/status for the engine alone
       ris_engine/            base.py: requests, queue and the shared GPU loop;
                              engine.py: the CUDA backend (model code alongside);
-                             mlx_engine.py: the Apple silicon backend (mflux)
+                             mlx_engine.py: the Apple silicon backend (mflux);
+                             ming/: Ming-Image (DiT, MoE text encoder, VAE)
       bench.py, prof.py      load test and per-step profiler
     web_server/              Rampart web server
       web_server_conf.js     server settings, loads the prompt enhancer
@@ -130,14 +149,16 @@ type `trainedAlgorithmicMedia` in its XMP metadata. Uploaded images are left as 
                      "refs"?: [file], "ref_mp"?: megapixels,
                      "init"?: file, "init_t"?: 0.9,
                      "via"?: [{"width", "height"}, ...], "via_t"?: 0.85,
-                     "images": [{"prompt", "seed"}, ...]}            -> {"id"}
-    GET  /status?id=   -> state (queued|running|done|error), position, per-image steps, files
+                     "model"?: "klein"|"ming", "images": [{"prompt", "seed"}, ...]}  -> {"id"}
+    GET  /status?id=   -> state (queued|running|done|error), position, per-image steps, files,
+                          the model, and "loading" while the engine switches to it
     POST /import       {"name": "upload_<uuid>"}  -> {"file", "width", "height"}
     POST /cancel       {"id"}
-    GET  /info         -> loop load
+    GET  /info         -> loop load, the models installed and which is loaded
     GET  /image?name=  -> PNG
 
-`refs` are reference images for editing. `init` starts from an existing image noised to
+`model` picks one of the installed models (default: the one loaded); a request with `refs` for
+a model that cannot edit is refused. `refs` are reference images for editing. `init` starts from an existing image noised to
 `init_t` instead of from pure noise, and runs only the steps below that level. `via` lists
 sizes to render first: each result is scaled up and noised to `via_t` to start the next, which
 keeps large upscales sharp (Studio upscales a 256 px preview to 1 MP at `init_t` 0.941, then
@@ -147,7 +168,8 @@ refer to the engine's output directory.
 ## Licenses
 
 The code is MIT licensed (`LICENSE`). Parts of the engine's model code are derived from
-BFL's Apache-2.0 reference implementation; `NOTICE` lists them.
+BFL's Apache-2.0 reference implementation, and the Ming-Image backend from inclusionAI's MIT
+code (`LICENSE.ming`) and diffusers' Apache-2.0 VAE; `NOTICE` lists them.
 
 FLUX is a trademark of Black Forest Labs. Rampart Image Studio is not made or endorsed by
 Black Forest Labs; it names the model only to say what it runs.
@@ -158,4 +180,5 @@ commercial use of outputs by qualifying users (under US$5M annual revenue) subje
 terms, including content filtering or review and disclosure that images are AI-generated.
 Downloading the weights from a mirror does not change those terms. Read the license at
 https://huggingface.co/black-forest-labs/flux-3-image-klein before you use them. The Qwen3-VL
-text encoder is Apache-2.0.
+text encoder is Apache-2.0. Ming-Image's weights are MIT licensed by inclusionAI; setup.sh
+downloads Comfy-Org's INT8 repackaging of them.
