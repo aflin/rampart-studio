@@ -6,8 +6,11 @@ Ming-Image, running on [Rampart](https://rampart.dev):
 - **Rampart Image Studio** (`web_server/`): a Rampart web app. Prompts are expanded by BFL's
   prompt upsampler LLM through `rampart-llamacpp`, previews come four at a time, and any
   image can be upscaled or edited with a prompt. Images can also be uploaded (button or
-  drag and drop) to upscale or edit them. Edit prompts go to the model as written, since the
-  prompt enhancer cannot see images in this setup.
+  drag and drop) to upscale or edit them. An upscale's Change slider sets how much it may
+  change the image, from Keep to Redraw, or From reference: drawn afresh, shown the image as a
+  reference, which keeps people's faces (Ming-Image's default for uploads and full-size
+  images). Edit prompts go to the model as written, since the prompt enhancer cannot see
+  images in this setup.
 - **RIS Engine** (`engine/`), Rampart Image Studio's engine: an MIT-licensed image server
   written in Python and run with Rampart's bundled Python (`python3r`). It loads the models
   once and runs one shared GPU loop that steps several users' images together, so previews
@@ -18,9 +21,12 @@ Two image models can be installed, and Studio's Model box switches between them:
 - **FLUX 3 Image Klein** (Black Forest Labs): generates and edits; Linux with an NVIDIA GPU,
   or an Apple silicon Mac.
 - **Ming-Image-0.2-Design** (inclusionAI, MIT): generates and edits, and is especially good at
-  text, layouts and design; Linux with an NVIDIA GPU of 12 GB or more (on smaller GPUs, or beside
-  the prompt enhancer, much of it streams from CPU memory). Images take about twice as long as
-  Klein's (about 8 s per 1 MP image on an RTX 4070 Ti).
+  text, layouts and design. On Linux, an NVIDIA GPU of 12 GB or more (on smaller GPUs, or beside
+  the prompt enhancer, much of it streams from CPU memory); images take about twice as long as
+  Klein's (about 8 s per 1 MP image on an RTX 4070 Ti). On an Apple silicon Mac, 48 GB of memory
+  or more (64 GB is better); it is slow there: on an M1 Ultra a 1 MP image takes about a minute,
+  four 256 px previews about 30 s and a 1 MP edit about 2.5 minutes (each about 16 s more when the
+  Mac is short of memory, as below).
 
 One model is loaded at a time: choosing the other in the Model box unloads the first and loads
 the chosen one as soon as the jobs in progress finish (on an RTX 4070 Ti: Ming-Image in about
@@ -51,12 +57,16 @@ Rampart (or, once Rampart's installer supports it, installs one into `rampart/`)
   A C compiler (gcc or clang) lets the engine compile its GPU kernels (`torch.compile`) the
   first time they run; without one it runs them uncompiled, about 10% slower.
 - RAM: about 16 GB free for the weights the engine keeps in CPU memory.
-- **macOS** on Apple silicon, with about 30 GB of memory free: the engine runs on MLX (through
-  mflux), with the image model and text encoder quantized to 8 bits as they load (`--quantize`),
-  and the prompt enhancer on Metal. Tested on an M1 Ultra (64 GB), where images take about 6-7x
-  as long as on a DGX Spark. Studio and the engine API are the same as on Linux.
+- **macOS** on Apple silicon, with about 30 GB of memory free: the engine runs on MLX, Klein
+  through mflux, with its image model and text encoder quantized to 8 bits as they load
+  (`--quantize`), and the prompt enhancer on Metal. Tested on an M1 Ultra (64 GB), where Klein's
+  images take about 6-7x as long as on a DGX Spark. Studio and the engine API are the same as on
+  Linux. Ming-Image runs from mlx-community's 8-bit MLX conversion (28 GB): its image model stays
+  loaded (7 GB), and its text encoder (21 GB) too when the Mac has room for it when Ming loads;
+  otherwise it is loaded for each request (about 16 s more per request).
 - Disk: about 30 GB, for packages and weights (about 26 GB on Linux, 25 GB on a Mac), plus
-  room for the images you keep (1.5-2 MB per 1 MP PNG).
+  room for the images you keep (1.5-2 MB per 1 MP PNG). Ming-Image adds about 25 GB on Linux,
+  28 GB on a Mac.
 
 ## Install
 
@@ -78,8 +88,9 @@ Or from git:
 on (default 127.0.0.1, this machine only; 0.0.0.0 for every interface, so other machines can
 connect). Run again, it offers the current settings and changes only what you change.
 `--port` and `--host` set them without asking, as when it runs without a terminal.
-On Linux it also asks which image models to install, FLUX 3 Image Klein (about 15 GB of
-weights), Ming-Image (about 25 GB) or both; `--models klein|ming|both` answers without asking.
+It also asks which image models to install, FLUX 3 Image Klein (about 15 GB of weights on Linux,
+21 GB on a Mac), Ming-Image (about 25 GB on Linux, 28 GB on a Mac) or both; `--models
+klein|ming|both` answers without asking.
 With more than one NVIDIA GPU it also asks which runs the image engine (one GPU) and which the
 prompt enhancer (one, or several to split it across them), suggesting the GPU with the most
 memory for the engine and another for the enhancer; `--engine-gpu` and `--enhancer-gpu` answer
@@ -134,7 +145,8 @@ type `trainedAlgorithmicMedia` in its XMP metadata. Uploaded images are left as 
       ris_engine/            base.py: requests, queue and the shared GPU loop;
                              engine.py: the CUDA backend (model code alongside);
                              mlx_engine.py: the Apple silicon backend (mflux);
-                             ming/: Ming-Image (DiT, MoE text encoder, VAE)
+                             ming/: Ming-Image (DiT, MoE text encoder, VAE);
+                             ming_mlx/: Ming-Image on Apple silicon (MLX)
       bench.py, prof.py      load test and per-step profiler
     web_server/              Rampart web server
       web_server_conf.js     server settings, loads the prompt enhancer
@@ -168,8 +180,9 @@ refer to the engine's output directory.
 ## Licenses
 
 The code is MIT licensed (`LICENSE`). Parts of the engine's model code are derived from
-BFL's Apache-2.0 reference implementation, and the Ming-Image backend from inclusionAI's MIT
-code (`LICENSE.ming`) and diffusers' Apache-2.0 VAE; `NOTICE` lists them.
+BFL's Apache-2.0 reference implementation, the Ming-Image backends from inclusionAI's MIT code
+(`LICENSE.ming`) and diffusers' Apache-2.0 VAE, and the Mac's Ming-Image text encoder and
+transformer layers from amarck's MIT-licensed MLX port; `NOTICE` lists them.
 
 FLUX is a trademark of Black Forest Labs. Rampart Image Studio is not made or endorsed by
 Black Forest Labs; it names the model only to say what it runs.
@@ -181,4 +194,5 @@ terms, including content filtering or review and disclosure that images are AI-g
 Downloading the weights from a mirror does not change those terms. Read the license at
 https://huggingface.co/black-forest-labs/flux-3-image-klein before you use them. The Qwen3-VL
 text encoder is Apache-2.0. Ming-Image's weights are MIT licensed by inclusionAI; setup.sh
-downloads Comfy-Org's INT8 repackaging of them.
+downloads Comfy-Org's INT8 repackaging of them on Linux, and mlx-community's 8-bit MLX conversion
+on a Mac.

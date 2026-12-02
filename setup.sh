@@ -14,7 +14,7 @@
 #   ./setup.sh --engine-gpu 1 --enhancer-gpu 0   with several NVIDIA GPUs, which runs what, without
 #                            asking (the enhancer may be split across several: --enhancer-gpu 0,2)
 #   ./setup.sh --models klein|ming|both   the image models to install, without asking (setup.sh
-#                            asks in a terminal on Linux; Ming-Image runs on NVIDIA GPUs only)
+#                            asks in a terminal)
 #   RAMPART=/path/to/bin/rampart ./setup.sh    use that rampart
 #   RAMPART_INSTALLER=URL ./setup.sh           fetch rampart's installer script from URL
 #                                              (default https://get.rampart.dev/)
@@ -231,8 +231,8 @@ fi
 
 # --- models -------------------------------------------------------------------------
 # FLUX 3 Image Klein, Ming-Image or both (Studio's Model box switches between them; one is loaded
-# at a time).  Asked in a terminal on Linux with the current choice as the default; Ming-Image
-# needs an NVIDIA GPU, so a Mac has Klein.
+# at a time).  Asked in a terminal with the current choice as the default.  The weights differ by
+# platform: Comfy-Org's INT8 files for NVIDIA GPUs, mlx-community's 8-bit MLX files on a Mac.
 models_name() { case $1 in klein) echo "FLUX 3 Image Klein" ;; ming) echo "Ming-Image" ;; *) echo "FLUX 3 Image Klein and Ming-Image" ;; esac; }
 models_value() {   # an answer -> klein, ming or klein,ming (empty if not one)
     case $(echo "$1" | tr 'A-Z' 'a-z' | tr -d ' ') in
@@ -241,22 +241,23 @@ models_value() {   # an answer -> klein, ming or klein,ming (empty if not one)
 }
 valid_models() { [ -n "$(models_value "$1")" ]; }
 cur_models=$(conf_get MODELS); cur_models=$(models_value "${cur_models:-klein}"); cur_models=${cur_models:-klein}
-if [ $PLATFORM = mac ]; then
-    [ -z "$OPT_MODELS" ] || [ "$(models_value "$OPT_MODELS")" = klein ] || die "--models: Ming-Image needs an NVIDIA GPU; a Mac has FLUX 3 Image Klein"
-    models=klein
-else
-    [ -z "$OPT_MODELS" ] || valid_models "$OPT_MODELS" || die "--models $OPT_MODELS: give klein, ming or both"
-    models=$(models_value "$OPT_MODELS")
-    if [ -t 0 ] && [ -z "$models" ]; then
-        say "Image models (Enter keeps the value in brackets)"
+[ -z "$OPT_MODELS" ] || valid_models "$OPT_MODELS" || die "--models $OPT_MODELS: give klein, ming or both"
+models=$(models_value "$OPT_MODELS")
+if [ -t 0 ] && [ -z "$models" ]; then
+    say "Image models (Enter keeps the value in brackets)"
+    if [ $PLATFORM = mac ]; then
+        echo "  1  FLUX 3 Image Klein   about 21 GB; generates and edits (FLUX Kommunity License)"
+        echo "  2  Ming-Image           about 28 GB; generates and edits, strong on text and design (MIT);"
+        echo "                          slower than Klein, and best with 64 GB of memory (48 GB at least)"
+    else
         echo "  1  FLUX 3 Image Klein   about 15 GB; generates and edits (FLUX Kommunity License)"
         echo "  2  Ming-Image           about 25 GB; generates and edits, strong on text and design (MIT)"
-        echo "  3  both                 Studio's Model box switches between them"
-        case $cur_models in klein) d=1 ;; ming) d=2 ;; *) d=3 ;; esac
-        models=$(models_value "$(ask "Install which" "$d" valid_models)")
     fi
-    models=${models:-$cur_models}
+    echo "  3  both                 Studio's Model box switches between them"
+    case $cur_models in klein) d=1 ;; ming) d=2 ;; *) d=3 ;; esac
+    models=$(models_value "$(ask "Install which" "$d" valid_models)")
 fi
+models=${models:-$cur_models}
 old_models=$(conf_get MODELS)
 if [ "$models" != "$old_models" ]; then
     conf_set MODELS "$models" "image models installed: klein, ming or klein,ming (setup.sh asks)"
@@ -487,7 +488,7 @@ wanted() {   # group dest
 if [ $WEIGHTS = 1 ]; then
     groups=" common $PLATFORM "
     [ $FP8 = 1 ] && groups+="fp8 "
-    [[ ,$models, == *,ming,* ]] && groups+="ming "
+    if [[ ,$models, == *,ming,* ]]; then [ $PLATFORM = mac ] && groups+="ming-mac " || groups+="ming "; fi
     total=0
     while read -r group sum size dest rest; do
         wanted "$group" "$dest" || continue

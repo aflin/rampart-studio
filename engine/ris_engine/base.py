@@ -54,17 +54,19 @@ TOKEN_STEPS_PER_SECOND = 8500  # rough DiT throughput, to turn remaining work in
 WAIT_CREDIT = 0.5  # seconds of priority gained per second waited
 TRACE = os.environ.get("RIS_ENGINE_TRACE") == "1"  # log the time of every pass, prepare and decode
 
-# marks every generated image as AI-generated: PNG text, and the IPTC digital source type in XMP
-# (what Google, Meta and Adobe read to label AI images)
-AI_PNG_INFO = PngInfo()
-AI_PNG_INFO.add_text("Software", "Rampart Image Studio")
-AI_PNG_INFO.add_text("Source", "FLUX 3 Image Klein")
-AI_PNG_INFO.add_text("Comment", "AI-generated image")
-AI_PNG_INFO.add_itxt("XML:com.adobe.xmp",
-    '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
-    '<rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/">'
-    '<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia'
-    '</Iptc4xmpExt:DigitalSourceType></rdf:Description></rdf:RDF></x:xmpmeta>')
+# marks every generated image as AI-generated: PNG text naming the model, and the IPTC digital
+# source type in XMP (what Google, Meta and Adobe read to label AI images)
+def ai_png_info(source):
+    info = PngInfo()
+    info.add_text("Software", "Rampart Image Studio")
+    info.add_text("Source", source)
+    info.add_text("Comment", "AI-generated image")
+    info.add_itxt("XML:com.adobe.xmp",
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/">'
+        '<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia'
+        '</Iptc4xmpExt:DigitalSourceType></rdf:Description></rdf:RDF></x:xmpmeta>')
+    return info
 
 
 def schedule(steps, alpha):
@@ -702,7 +704,8 @@ class EngineBase:
             if job.request.box is not None:
                 array = job.request.box.paste(array)
             name = self._new_image_name()
-            Image.fromarray(array).save(os.path.join(self.out_dir, name), compress_level=4, pnginfo=AI_PNG_INFO)
+            info = ai_png_info(self.models[job.request.model].label)
+            Image.fromarray(array).save(os.path.join(self.out_dir, name), compress_level=4, pnginfo=info)
             job.file, job.state, job.finished = name, "done", time.time()
         except Exception as error:
             self.log(traceback.format_exc())

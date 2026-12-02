@@ -1,6 +1,7 @@
 # group sha256 size destination(under weights/) source(repo::path)...  -- generated from the Hugging Face file trees, 2026-10-26
 # common: every platform; linux: NVIDIA (CUDA) engine; fp8: FP8 fallback DiT for GPUs without the INT8 kernels; mac: Apple silicon (MLX);
-# ming: Ming-Image, when chosen (files under flux-3-image-klein*, except the -pup enhancer, only with Klein)
+# ming: Ming-Image for NVIDIA GPUs, ming-mac: for Apple silicon, when chosen (files under flux-3-image-klein*,
+# except the -pup enhancer, only with Klein)
 # accept: an earlier version of a file (same sha256 size destination) that an install may keep instead
 common 100a3a5af8f1a2943dca0d127671bcaa93ad894a63330825219f1a0a44451f22 19593 flux-3-image-klein/LICENSE.md unsloth/flux-3-image-klein::LICENSE.md ml-resources/flux-3-image-klein::LICENSE.md SD-Next/flux-3-image-klein::LICENSE.md ml-resources/flux-3-image-klein-comfy::LICENSE.md black-forest-labs/flux-3-image-klein::LICENSE.md black-forest-labs/flux-3-image-klein-comfy::LICENSE.md
 common a12f7eb0cab87ed210ffb0921425589a1c88abded6ba0c4285b4d32cbaf5f35c 330 flux-3-image-klein/NOTICE.md unsloth/flux-3-image-klein::NOTICE.md ml-resources/flux-3-image-klein::NOTICE.md SD-Next/flux-3-image-klein::NOTICE.md ml-resources/flux-3-image-klein-comfy::NOTICE.md black-forest-labs/flux-3-image-klein::NOTICE.md black-forest-labs/flux-3-image-klein-comfy::NOTICE.md
@@ -39,3 +40,27 @@ fp8 30054053f630725b488aead9a81b422793cee18027856a16bd17b902ad612018 6270949144 
 ming 40732a86d99e47df8decc99acdee45ee42fd5d7ea6d3c70d5b6d40ec999a55a1 6175239953 ming-image/ming_image_0.2_design_int8_convrot.safetensors Comfy-Org/Ming-Image::diffusion_models/ming_image_0.2_design_int8_convrot.safetensors
 ming ea4403f8b20a46585273e277ea3ce505e0b96469e0b6ff3e9884654691fd9310 19507670525 ming-image/ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors Comfy-Org/Ming-Image::text_encoders/ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors
 ming 7f5bed402dc8c77dc2e0ab1929a85d4df433b7cf7b599dfa8c353da98db0b90a 253816696 ming-image/ming_image_vae_bf16.safetensors Comfy-Org/Ming-Image::vae/ming_image_vae_bf16.safetensors
+# ming-mac: Ming-Image-0.2-Design for Apple silicon, mlx-community's MLX 8-bit conversion (MIT), when chosen on a Mac
+ming-mac b772c54f1f150a680e7c083a92431c518cf62821a407f6cccdf53f6a07bcf702 1068 ming-image-mlx/LICENSE mlx-community/Ming-Image-0.2-Design-8bit::LICENSE
+ming-mac 8755a5fedd1fba561cbb25e72a995305deaffd8a96a6eae76d1cca25f9ee0641 1416 ming-image-mlx/connector/config.json mlx-community/Ming-Image-0.2-Design-8bit::connector/config.json
+ming-mac 565be09589c1d3beda960f7ab5500126e448d9abe8f5818321dbe4f4f758c054 1546187024 ming-image-mlx/connector/model-00001-of-00002.safetensors mlx-community/Ming-Image-0.2-Design-8bit::connector/model-00001-of-00002.safetensors
+ming-mac b21c067962d91db2509a8e06b4ad88053cbb16f9a4747ea27f5dd0579c96d274 313014922 ming-image-mlx/connector/model-00002-of-00002.safetensors mlx-community/Ming-Image-0.2-Design-8bit::connector/model-00002-of-00002.safetensors
+ming-mac 193111fb24e574ef1aa0386064890c32e1fac118ca732e855c91bd3de789d110 5825 ming-image-mlx/mllm/config.json mlx-community/Ming-Image-0.2-Design-8bit::mllm/config.json
+ming-mac cdc3642ec145dcd7dcb602178dfaecdeb82ee22eb3f99b94e0d1b37e3a68fabe 3619797019 ming-image-mlx/mllm/model-00001-of-00007.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mllm/model-00001-of-00007.safetensors
+ming-mac 0d0180ba6a35ebc18daab2b77add0151df60c3ba2489f0aeb85cfb749c2195b9 2660842427 ming-image-mlx/mllm/model-00002-of-00007.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mllm/model-00002-of-00007.safetensors
+ming-mac 40d5fccec018aa8fba9bfe89956e9e72cb82646273bc6e28b5a814468e2ac9c8 2660842455 ming-image-mlx/mllm/model-00003-of-00007.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mllm/model-00003-of-00007.safetensors
+ming-mac c711f509df50db4016931aa90125231467ce4d203a550d280945189b6eebbf48 2660847048 ming-image-mlx/mllm/model-00004-of-00007.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mllm/model-00004-of-00007.safetensors
+ming-mac b4564899cb1b26fc412dfb88a636a3d21a6198fc1dac1d990c624f286916bd64 2660849716 ming-image-mlx/mllm/model-00005-of-00007.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mllm/model-00005-of-00007.safetensors
+ming-mac 5a43f4b4752516739d2b4946a30b0fff75bc5b223de99bfbcedd04b2a658a544 2660849742 ming-image-mlx/mllm/model-00006-of-00007.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mllm/model-00006-of-00007.safetensors
+ming-mac 0d82071a889f9b9f1d3c2aed013a84268f02085f8f95248f9925bde71258fe6c 2457266790 ming-image-mlx/mllm/model-00007-of-00007.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mllm/model-00007-of-00007.safetensors
+ming-mac e7ff01708d504f7bf4dbf7f5815adde57bab9a40e7f563ab6ad1acace4464917 12210709 ming-image-mlx/mllm/tokenizer.json mlx-community/Ming-Image-0.2-Design-8bit::mllm/tokenizer.json
+ming-mac 682c34c6c39173b396aa24f444098e495c7b731247d935552dc7d6714154adce 330 ming-image-mlx/mlp/config.json mlx-community/Ming-Image-0.2-Design-8bit::mlp/config.json
+ming-mac 7bb7e09c8f56cc568a22afb9e4dfebfdf1efca06586c7dfcb995588cc984ca44 124837576 ming-image-mlx/mlp/model.safetensors mlx-community/Ming-Image-0.2-Design-8bit::mlp/model.safetensors
+ming-mac 9cf210245f22b6cc1c21f7bc70b71fbd2603e6167bf558a79fec41eca0218846 686 ming-image-mlx/transformer/config.json mlx-community/Ming-Image-0.2-Design-8bit::transformer/config.json
+ming-mac f233e3b9c69f29f495f265508655fae039bacca459f4990003710748e4cad2d2 1622390351 ming-image-mlx/transformer/diffusion_pytorch_model-00001-of-00005.safetensors mlx-community/Ming-Image-0.2-Design-8bit::transformer/diffusion_pytorch_model-00001-of-00005.safetensors
+ming-mac 8ab7001bc6c20b5f2bbe7128bd33ee412dfe73df4c8bda71b40e297184035142 1583153638 ming-image-mlx/transformer/diffusion_pytorch_model-00002-of-00005.safetensors mlx-community/Ming-Image-0.2-Design-8bit::transformer/diffusion_pytorch_model-00002-of-00005.safetensors
+ming-mac 3a2d46a1eb51f488b513d33b9b5804f5f89a26e6789b2f056c332bc32e37c0df 1609265771 ming-image-mlx/transformer/diffusion_pytorch_model-00003-of-00005.safetensors mlx-community/Ming-Image-0.2-Design-8bit::transformer/diffusion_pytorch_model-00003-of-00005.safetensors
+ming-mac df74072dfaa54ef8cfdb973594c77e5759d521a76380fc590df1b3609b628647 1609265787 ming-image-mlx/transformer/diffusion_pytorch_model-00004-of-00005.safetensors mlx-community/Ming-Image-0.2-Design-8bit::transformer/diffusion_pytorch_model-00004-of-00005.safetensors
+ming-mac 5d9cd0a3e8b1c1fdbc94e32cc4f18e4df7cb36b2b489a03754bbf0d3a29a067a 245641658 ming-image-mlx/transformer/diffusion_pytorch_model-00005-of-00005.safetensors mlx-community/Ming-Image-0.2-Design-8bit::transformer/diffusion_pytorch_model-00005-of-00005.safetensors
+ming-mac 8db67ee46bb5810ed819d698a8acfc95936d157fe68b66c9ed16b2d5ea04413e 411 ming-image-mlx/vae/config.json mlx-community/Ming-Image-0.2-Design-8bit::vae/config.json
+ming-mac 06520463778e64dca1039c7447890065ee220bc408d15412182e5c3e06f304f1 253817336 ming-image-mlx/vae/diffusion_pytorch_model.safetensors mlx-community/Ming-Image-0.2-Design-8bit::vae/diffusion_pytorch_model.safetensors

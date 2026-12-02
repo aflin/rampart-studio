@@ -152,7 +152,7 @@ def main():
     p.add_argument("--device", default="cuda")
     p.add_argument("--models", default="klein",
                    help="the models installed, comma-separated, the first loaded at start: klein (FLUX 3 Image "
-                        "Klein), ming (Ming-Image-0.2-Design, CUDA only); default klein")
+                        "Klein), ming (Ming-Image-0.2-Design); default klein")
     p.add_argument("--keep-loaded", action="store_true",
                    help="keep every model loaded once used, instead of one at a time (GPUs with room for them)")
     p.add_argument("--max-active", type=int, default=16, help="images in progress at once (the rest wait in line)")
@@ -166,7 +166,7 @@ def main():
     p.add_argument("--working-memory", type=float, default=2.5, metavar="GB",
                    help="part of it kept for activations (default 2.5, enough for 4 MP images)")
     p.add_argument("--quantize", default="8", choices=["4", "8", "none"],
-                   help="Mac: bits for the image model and text encoder (default 8; none: 16-bit)")
+                   help="Mac: bits for Klein's image model and text encoder (default 8; none: 16-bit)")
     p.add_argument("--cache-gb", type=float, default=8.0,
                    help="Mac: freed GPU memory MLX keeps for reuse (default 8)")
     args = p.parse_args()
@@ -176,8 +176,6 @@ def main():
     unknown = [m for m in models if m not in ("klein", "ming")]
     if not models or unknown:
         p.error(f"--models: give klein and/or ming (got {args.models!r})")
-    if MAC and "ming" in models:
-        p.error("Ming-Image runs on CUDA only, not on a Mac")
     engine = Handler.engine = EngineBase(args.out, args.refs, args.max_active, args.pass_tokens, log=log,
                                          keep_loaded=args.keep_loaded)
     if "klein" in models:
@@ -195,12 +193,19 @@ def main():
                               log=log, gpu_memory=args.gpu_memory, working_memory=args.working_memory)
         engine.add_model("klein", "FLUX 3 Image Klein", load_klein, can_edit=True)
     if "ming" in models:
-        def load_ming():
-            from ris_engine.ming.engine import MingEngine
-            weights = os.path.join(ROOT, "weights", "ming-image")
-            log(f"Ming-Image-0.2-Design, weights: {weights}")
-            return MingEngine(weights, args.device, log=log, gpu_memory=args.gpu_memory,
-                              working_memory=args.working_memory)
+        if MAC:
+            def load_ming():
+                from ris_engine.ming_mlx.engine import MingMLXEngine
+                weights = os.path.join(ROOT, "weights", "ming-image-mlx")
+                log(f"Ming-Image-0.2-Design (MLX), weights: {weights}")
+                return MingMLXEngine(weights, log=log, cache_gb=args.cache_gb)
+        else:
+            def load_ming():
+                from ris_engine.ming.engine import MingEngine
+                weights = os.path.join(ROOT, "weights", "ming-image")
+                log(f"Ming-Image-0.2-Design, weights: {weights}")
+                return MingEngine(weights, args.device, log=log, gpu_memory=args.gpu_memory,
+                                  working_memory=args.working_memory)
         engine.add_model("ming", "Ming-Image", load_ming, can_edit=True)
     if not MAC:
         make_room_for_cuda(log)

@@ -1,13 +1,17 @@
-/* FLUX 3 Klein front end.  Prompts are expanded ("enhanced") by the upsampler
-   LLM in rampart-llamacpp (global promptEnhancer, loaded in web_server_conf.js), which
-   batches concurrent requests; the caption is then rendered by RIS Engine
-   (../../engine, python3r server.py), which steps several users' images together.
+/* Rampart Image Studio's API.  Prompts are expanded ("enhanced") by FLUX 3 Image Klein's
+   prompt upsampler LLM in rampart-llamacpp (global promptEnhancer, loaded in
+   web_server_conf.js), which batches concurrent requests; the caption is then rendered by
+   RIS Engine (../../engine, python3r server.py) with the model chosen in Studio (FLUX 3 Image
+   Klein or Ming-Image), which steps several users' images together.
 
    URLs (relative to /apps/ris/):
      generate.json  POST {prompt, mode: preview|full, aspect, size, upsample, variety, seed} -> {id, seed}
                     preview: 4 images at ~256x256, from one caption or (variety) one caption each
-     upscale.json   POST {id, index, size, prompt?} -> {id}; re-renders image `index` of job `id`
-                    larger (prompt: a description, for images without a caption, e.g. uploads)
+     upscale.json   POST {id, index, size, prompt?, change?, model?} -> {id}; re-renders image
+                    `index` of job `id` larger (prompt: a description, for images without a
+                    caption, e.g. uploads).  change: how much it may change, the noise level the
+                    image starts from (0.2-0.97; default by kind), or "reference": drawn afresh
+                    from the image as a reference (models that can edit)
      edit.json      POST {id, index, prompt, size, seed?, box?} -> {id}; image `index` of job `id`
                     changed as the prompt says, at `size` MP in its shape; with box [x, y, w, h]
                     (image pixels) only that part changes, edited at `size` MP, and the result
@@ -225,6 +229,12 @@ function generate(req) {
    uploaded photo less again, UPLOAD_INIT_T, to stay close to it (faces held up to about 0.85;
    going through 1 MP did not help there), with the user's description as the caption. */
 var PREVIEW_INIT_T = 0.941, UPSCALE_INIT_T = 0.85, UPLOAD_INIT_T = 0.8;
+var MIN_CHANGE = 0.2, MAX_CHANGE = 0.97;
+/* Ming-Image redraws far more than Klein from the same noise level (a face comes out a different
+   person), so its upscales of uploads and full-size images also show it the image as a reference,
+   as an edit does, with this instruction; it keeps the person and the scene. */
+var KEEP_INSTRUCTION = "Upscale this image: the same image with sharper, finer detail. Keep every person's " +
+    "face, hair, expression, clothes and pose, and everything else in the image, exactly as it is.";
 var GENERIC_CAPTION = "A high-quality, detailed photograph.";
 
 /* the caption an image was made from, or "" when there is none (uploads, edits) */
@@ -247,14 +257,29 @@ function upscale(req) {
     var wh = dims(parent.aspect, mp, ratio);
     var index = files.indexOf(src);
     var description = String(p.prompt || "").trim();
-    var caption = description || captionOf(parent, index) || GENERIC_CAPTION;
     var fromPreview = parent.kind === "preview";
-    var job = {id: uuid4(), kind: "upscale", parent: parent.id, init: src,
-               initT: fromPreview ? PREVIEW_INIT_T : parent.kind === "upload" ? UPLOAD_INIT_T : UPSCALE_INIT_T,
+    var model = modelName(p.model);
+    var fromRef = p.change === "reference";
+    var initT = +p.change;
+    if (fromRef || p.change == null || p.change === "" || !isFinite(initT))
+        initT = fromPreview ? PREVIEW_INIT_T : parent.kind === "upload" ? UPLOAD_INIT_T : UPSCALE_INIT_T;
+    initT = Math.min(MAX_CHANGE, Math.max(MIN_CHANGE, initT));
+    var useRef = fromRef || (model === "ming" && !fromPreview);
+    var caption = useRef ? KEEP_INSTRUCTION + (description ? " The image: " + description : "")
+                         : description || captionOf(parent, index) || GENERIC_CAPTION;
+    var job = {id: uuid4(), kind: "upscale", parent: parent.id,
                prompt: description || parent.prompt || "", upsampled: caption, upsample: parent.upsample,
                aspect: parent.aspect, ratio: parent.ratio, size: mp, width: wh[0], height: wh[1],
-               seed: (parent.seed || 0) + index, created: Date.now(), state: "queued"};
-    if (fromPreview && mp > 1) {
+               seed: (parent.seed || 0) + index, model: model, created: Date.now(), state: "queued"};
+    if (!fromRef) {
+        job.init = src;
+        job.initT = initT;
+    }
+    if (useRef) job.ref = src;
+    job.change = fromRef ? "reference" : initT;
+    job.fromPreview = fromPreview;   // for the page's time estimates
+    job.withRef = useRef;
+    if (fromPreview && mp > 1 && !fromRef) {
         job.via = [dims(parent.aspect, 1, ratio)];
         job.viaT = UPSCALE_INIT_T;
     }

@@ -15,7 +15,15 @@ The Ming-Image backend in engine/ris_engine/ming/ is adapted from inclusionAI/Mi
 (see LICENSE.ming); its VAE (ming/vae.py) from diffusers' AutoencoderKLQwenImage, Copyright
 2025 The Qwen-Image Team, Wan Team and The HuggingFace Team, Apache License 2.0.  Ming-Image's
 weights are inclusionAI's, MIT licensed, used in Comfy-Org's INT8 repackaging
-(huggingface.co/Comfy-Org/Ming-Image).
+(huggingface.co/Comfy-Org/Ming-Image) on Linux and in mlx-community's 8-bit MLX conversion
+(huggingface.co/mlx-community/Ming-Image-0.2-Design-8bit) on a Mac.
+
+The Mac's Ming-Image backend in engine/ris_engine/ming_mlx/ takes its text encoder, connector,
+mixture-of-experts kernels (llm.py, connector.py, switch.py), its fused Metal kernel (kernels.py)
+and its transformer layers (dit.py) from amarck's MLX port of Ming-Image
+(https://huggingface.co/amarck/Ming-Image-0.2-Design-MLX), MIT License, Copyright (c) 2026
+inclusionAI as that port's LICENSE states; the sampling schedule (ming/schedule.py) follows that
+port's finding of the shift inclusionAI's pipeline really uses.
 
 RIS Engine uses comfy_kitchen (https://pypi.org/project/comfy-kitchen/, Copyright Comfy Org,
 Apache License 2.0) as an installed library for its INT8 kernels; no comfy_kitchen code is

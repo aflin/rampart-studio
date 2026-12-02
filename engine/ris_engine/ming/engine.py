@@ -13,9 +13,9 @@ latent, at the output size, goes along with the noisy target as a second frame o
 tokens.  A box edit (base.BoxEdit) works on the box's surroundings and, after each step, pulls the
 latents outside the box back to the source noised to the new level, as the Klein backends do.
 
-Sampling follows inclusionAI's pipeline: flow-matching Euler over 12 levels linspace(1, 0) with
-the exponential time shift mu of the image's token count (diffusers' dynamic shifting), no CFG.
-The last level of that schedule is 0, so 11 transformer calls make an image.
+Sampling follows what inclusionAI's pipeline actually runs (schedule.py): flow-matching Euler over
+12 levels linspace(1, 0) with a time shift of 6.0, no CFG.  The last level is 0, so 11 transformer
+calls make an image.
 """
 
 import math
@@ -30,25 +30,14 @@ from ..base import Model, reference_image, start_tokens
 from ..stream import STREAM_SLOTS, GiB, tensor_bytes
 from .common import Checkpoint
 from .dit import MingDiT
+from .schedule import set_schedules
 from .text import MingText
 from .vae import MingVAE
 
-STEPS = 12
 MEMORY_MARGIN = 0.5 * GiB  # left free for the CUDA libraries' workspaces and other processes
 DIT_FILE = "ming_image_0.2_design_int8_convrot.safetensors"
 TEXT_FILE = "ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors"
 VAE_FILE = "ming_image_vae_bf16.safetensors"
-
-
-def ming_schedule(image_tokens, steps=STEPS):
-    """The noise levels (1 -> 0) for an image of image_tokens 16-px tokens."""
-    max_seq, max_shift = (image_tokens, 1.35) if image_tokens >= 4096 else (4096, 1.15)
-    m = (max_shift - 0.5) / (max_seq - 256)
-    mu = image_tokens * m + 0.5 - m * 256
-    levels = []
-    for s in np.linspace(1.0, 0.0, steps):
-        levels.append(0.0 if s <= 0 else math.exp(mu) / (math.exp(mu) + (1.0 / s - 1.0)))
-    return levels
 
 
 def to_pixels(image):
@@ -110,23 +99,11 @@ class MingEngine(Model):
     def _encode(self, image):
         return self.vae.encode(to_pixels(image))
 
-    def _schedules(self, request):
-        """Replace base.py's (Klein) schedules with Ming's, keeping each stage's start level."""
-        schedules = []
-        for (width, height), old in zip(request.sizes, request.schedules):
-            full = ming_schedule((width // 16) * (height // 16))
-            t0 = old[0] if old[0] < 1.0 else None
-            schedules.append(full if t0 is None else [t0] + [t for t in full if t < t0])
-        request.schedules = schedules
-        request.schedule = schedules[request.stage]
-        request.steps = len(request.schedule) - 1
-        request.ming = True
-
     @torch.no_grad()
     def _prepare_job(self, job):
         request = job.request
         if not getattr(request, "ming", False):
-            self._schedules(request)
+            set_schedules(request)
         h, w = request.height // 8, request.width // 8
         if request.refs and request.cond is None:  # the image to edit, seen and encoded once per request
             if len(request.refs) > 1:

@@ -22,10 +22,11 @@ ENHANCER_GPU=
 ENHANCER_SEQS=8        # captions the enhancer writes at once (each reserves 4096 tokens, ~0.2 GB)
 ENHANCER_GPU_LAYERS=all  # enhancer layers on the GPU (of 33); the rest run on the CPU, ~2 s per layer per caption
 MODELS=klein           # image models installed: klein, ming or klein,ming (setup.sh asks); the first loads at start
-KEEP_MODELS_LOADED=0   # 1: keep every model loaded once used, for GPUs with room for both (about 24 GB);
+KEEP_MODELS_LOADED=0   # 1: keep every model loaded once used, for GPUs with room for both (about 24 GB;
+                       # on a Mac about 50 GB of memory);
                        # 0: one at a time, the other unloaded when Studio's Model box switches
 ENGINE_ARGS=           # extra engine options; see: engine/engine.sh help server
-                       # (on a Mac: --quantize 4|8|none, default 8; --cache-gb GB, default 8, the freed
-                       # GPU memory MLX keeps for reuse)
+                       # (on a Mac: --quantize 4|8|none, Klein's bits, default 8 (Ming-Image's weights
+                       # come in 8 bits); --cache-gb GB, default 8, the freed GPU memory MLX keeps for reuse)
                        # (--gpu-memory GB caps the engine's GPU memory; --working-memory GB, default 2.5,
                        # is the part kept for activations: 2.5 allows 4 MP images, 1.5 up to 2 MP)

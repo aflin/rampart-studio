@@ -119,6 +119,11 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   background: transparent; color: var(--ink); font: inherit; font-size: 13px; margin: 0 0 8px; }
 .meta textarea { min-height: 60px; resize: vertical; }
 .meta .chips { margin-bottom: 8px; }
+.meta .change { margin: 2px 0 10px; }
+.meta .change .row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.meta .change input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.meta .change .val { min-width: 8.5em; text-align: right; font-weight: 600; }
+.meta .change .ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 2px; }
 /* a dark disc like the arrows', with a faint ring, so it shows over the white panel, the image and the backdrop */
 .close { position: absolute; top: 10px; right: 14px; z-index: 1; width: 36px; height: 36px; border-radius: 50%;
   border: 0; background: rgba(0,0,0,.6); box-shadow: 0 0 0 1px rgba(255,255,255,.35), 0 1px 4px rgba(0,0,0,.4);
@@ -210,17 +215,26 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   /* how long an upscale to SIZE MP takes on this machine with a model, for the button hints: the
      median of the last five finished the same way (from a preview, which runs more steps and goes through
      1 MP for bigger sizes, or from a full-size image), or null before there is one */
-  function upscaleSecs(size, fromPreview, model) {
+  function upscaleSecs(size, fromPreview, model, withRef) {
     var t = [];
     for (var i = 0; i < jobs.length && t.length < 5; i++) {
       var j = jobs[i];
       if (j.kind === "upscale" && j.state === "done" && j.size === size && j.created && j.finished
           && (j.model || "klein") === model   // images from before models were recorded are Klein's
-          && (j.initT > 0.9) === fromPreview) t.push((j.finished - j.created) / 1000);
+          && (j.fromPreview != null ? j.fromPreview : j.initT > 0.9) === fromPreview
+          && !!j.withRef === withRef) t.push((j.finished - j.created) / 1000);   // a reference about doubles it
     }
     if (!t.length) return null;
     t.sort(function (a, b) { return a - b; });
     return Math.max(1, Math.round(t[t.length >> 1]));
+  }
+  /* the Change slider's default (percent; 100: from reference): as Studio upscaled before it had one,
+     except that Ming-Image redraws uploads and full-size images from the image as a reference, which
+     keeps faces (from noise it redraws a face as another person's) */
+  function changeDefault(isPreview, isUpload, model) {
+    if (isPreview) return 94;
+    if (model === "ming") return 100;
+    return isUpload ? 80 : 85;
   }
   var $ = function (id) { return document.getElementById(id); };
 
@@ -719,15 +733,32 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     $("next").setAttribute("aria-label", isPreview ? "Next preview" : "Next image");
     var secs = job.finished && job.created ? ((job.finished - job.created) / 1000).toFixed(1) + " s" : "";
     // sizes no bigger than the image (or less than 10% bigger) are shown but grayed out
-    var est = {};
     var upModel = selectedModel() ? selectedModel().name : "klein";
-    SIZES.forEach(function (s) { est[s[0]] = upscaleSecs(+s[0], isPreview, upModel); });
+    var upCanEdit = !selectedModel() || selectedModel().can_edit;
+    // how much an upscale may change the image (the noise it starts from), remembered per kind and model
+    var changeKey = (isPreview ? "preview" : isUpload ? "upload" : "image") + ":" + upModel;
+    var change = (prefs.change || {})[changeKey];
+    if (change == null) change = changeDefault(isPreview, isUpload, upModel);
+    if (change === 100 && !upCanEdit) change = 95;
+    var withRef = function () { return change === 100 || (upModel === "ming" && !isPreview); };
+    var upLabel = function (s) {
+      var e = upscaleSecs(+s[0], isPreview, upModel, withRef());
+      return s[1] + (e ? ' <small>~' + e + 's</small>' : '');
+    };
     var ups = SIZES.map(function (s) {
       var bigger = isPreview || +s[0] > job.size * 1.1;
       return bigger
-        ? '<button class="primary" data-up="' + s[0] + '">' + s[1] + (est[s[0]] ? ' <small>~' + est[s[0]] + 's</small>' : '') + '</button>'
+        ? '<button class="primary" data-up="' + s[0] + '">' + upLabel(s) + '</button>'
         : '<button class="primary" disabled title="This image is already ' + mpLabel(job) + '">' + s[1] + '</button>';
     }).join("");
+    var changeHtml = ups.indexOf("data-up") < 0 ? "" :
+      '<div class="change" title="How much the upscale may change the image: the noise it starts from. ' +
+        'Keep stays close to the image but adds less detail; Redraw adds detail but may change it. ' +
+        (upCanEdit ? 'From reference draws it afresh, shown the image as a reference: sharp, and it keeps people\'s faces. ' : '') +
+        (upModel === "ming" && !isPreview ? 'Ming-Image is also shown the image as a reference at every setting. ' : '') + '">' +
+        '<div class="row"><span>Change</span><input type="range" id="change" min="20" max="' + (upCanEdit ? 100 : 95) +
+        '" step="1" value="' + change + '"><span class="val" id="changeVal"></span></div>' +
+        '<div class="ends"><span>Keep</span><span>Redraw' + (upCanEdit ? ' · From reference' : '') + '</span></div></div>';
     // an edit keeps the image's own size unless another is chosen (a preview's nearest is 1 MP)
     var editSize = SIZES.reduce(function (best, s) {
       return Math.abs(Math.log(+s[0] / (job.size || 1))) < Math.abs(Math.log(+best / (job.size || 1))) ? s[0] : best;
@@ -741,6 +772,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     $("vmeta").innerHTML =
       '<div class="sec"><div class="k">Upscale this ' + what + '</div>' +
         (needsDescription && ups.indexOf("data-up") >= 0 ? '<input class="desc" id="desc" placeholder="Describe the image (optional, helps the upscale)">' : '') +
+        changeHtml +
         '<div class="actions">' + ups + '</div></div>' +
       '<div class="sec editsec"><div class="k">Edit this ' + what + '</div>' +
       (canEdit ? '' : '<p class="note">' + esc(editModel.label) + ' cannot edit images yet. To edit, choose another model in the Model box.</p>') +
@@ -762,6 +794,25 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
         '<a href="' + src(f, job) + '" download="' + name + '.png">Download</a>' +
         '<button data-a="del" class="del">' + (isPreview ? "Delete all 4" : "Delete") + '</button>' +
       '</div></div>';
+    if ($("change")) {
+      var showChange = function () {
+        $("changeVal").textContent = change === 100 ? "From reference" : change + "%" + (change === changeDefault(isPreview, isUpload, upModel) ? " (default)" : "");
+        $("vmeta").querySelectorAll("button[data-up]").forEach(function (b) {
+          var s = SIZES.filter(function (x) { return x[0] === b.dataset.up; })[0];
+          b.innerHTML = upLabel(s);
+        });
+      };
+      $("change").oninput = function () {
+        var v = +$("change").value;
+        if (v > 95 && v < 100) v = v >= 98 ? 100 : 95;   // the gap before From reference snaps to either side
+        $("change").value = change = v;
+        prefs.change = prefs.change || {};
+        prefs.change[changeKey] = v;
+        savePrefs();
+        showChange();
+      };
+      showChange();
+    }
     $("vmeta").querySelectorAll(".chip[data-es]").forEach(function (c) {
       c.onclick = function () {
         editSize = c.dataset.es;
@@ -777,7 +828,8 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
         if (b.dataset.up) {
           var desc = $("desc") ? $("desc").value.trim() : "";
           closeViewer();
-          start("upscale.json", { id: job.id, index: index, size: b.dataset.up, prompt: desc }, "Upscaling…");
+          start("upscale.json", { id: job.id, index: index, size: b.dataset.up, prompt: desc,
+                                  change: change === 100 ? "reference" : change / 100, model: upModel }, "Upscaling…");
         } else if (a === "edit") {
           var instruction = $("editPrompt").value.trim();
           if (!instruction) { $("editPrompt").focus(); $("editPrompt").placeholder = "Describe the change first"; return; }
