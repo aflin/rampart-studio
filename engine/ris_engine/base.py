@@ -58,7 +58,7 @@ TRACE = os.environ.get("RIS_ENGINE_TRACE") == "1"  # log the time of every pass,
 # source type in XMP (what Google, Meta and Adobe read to label AI images)
 def ai_png_info(source):
     info = PngInfo()
-    info.add_text("Software", "Rampart Image Studio")
+    info.add_text("Software", "Rampart Studio")
     info.add_text("Source", source)
     info.add_text("Comment", "AI-generated image")
     info.add_itxt("XML:com.adobe.xmp",
@@ -93,7 +93,7 @@ def fit_reference(image, max_pixels):
 
 
 def resize_reference(image, pixels):
-    """RGB, resized up or down to about ``pixels`` with sides on the 16-px grid (Rampart Image Studio's upscale)."""
+    """RGB, resized up or down to about ``pixels`` with sides on the 16-px grid (Rampart Studio's upscale)."""
     image = ImageOps.exif_transpose(image).convert("RGB")
     scale = math.sqrt(pixels / (image.width * image.height))
     snap = lambda v: max(MIN_SIDE, round(v * scale / DOWNSAMPLING_RATIO) * DOWNSAMPLING_RATIO)
@@ -355,6 +355,16 @@ class EngineBase:
         self.wanted = None  # the model chosen last in Studio: loaded when the loop is free, and what a
         #                     request without one (an upscale) uses
         self.keep_loaded = keep_loaded
+        self.unload_wanted = False  # unload every model when the loop is free (Studio: make room for a chat model)
+        self.last = None  # the model unloaded that way: what the next request without one loads again
+        self.loading_since = None  # when the load in progress began (time.time())
+        self._load_times_file = os.path.join(out_dir, ".engine-load-times.json")
+        try:
+            import json
+            with open(self._load_times_file) as f:
+                self.load_seconds = {k: float(v) for k, v in json.load(f).items()}
+        except Exception:
+            self.load_seconds = {}  # how long each model took to load last time, kept across restarts
 
     def add_model(self, name, label, load, can_edit=True):
         """load: () -> Model, called in the loop when a job needs the model"""
@@ -368,10 +378,29 @@ class EngineBase:
             self.wanted = name
             self.cond.notify()
 
+    def unload(self):
+        """Unload every model as soon as nothing is waiting or running (to free the GPU for something
+        else, such as a chat model); the next image loads its model again."""
+        with self.cond:
+            self.unload_wanted = True
+            self.wanted = None
+            self.cond.notify()
+
+    def _loaded_in(self, name, seconds):
+        self.load_seconds[name] = round(seconds, 1)
+        try:
+            import json
+            with open(self._load_times_file, "w") as f:
+                json.dump(self.load_seconds, f)
+        except OSError:
+            pass
+
     def load(self, name):
         """Load a model now (at startup, so a failure stops the engine before it listens)."""
+        t0 = time.time()
         self.loaded[name] = self.models[name].load()
         self.current = name
+        self._loaded_in(name, time.time() - t0)
 
     def run(self):
         """The GPU loop; never returns.  Call it from the main thread: compiled code is only
@@ -406,12 +435,18 @@ class EngineBase:
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        try:  # Mac: MLX keeps freed memory for reuse (--cache-gb); give it back
+            import mlx.core as mx
+            mx.clear_cache()
+        except Exception:
+            pass
 
     def _switch(self, name):
         """Load a model for the oldest waiting job (the loop's thread, nothing active)."""
         info = self.models[name]
         with self.cond:
             self.loading = name
+            self.loading_since = time.time()
         message = None
         try:
             if not self.keep_loaded:
@@ -420,6 +455,7 @@ class EngineBase:
                     self._unload(other)
             self.log(f"loading {info.label}")
             model = info.load()
+            self._loaded_in(name, time.time() - self.loading_since)
             with self.cond:
                 self.loaded[name], self.current = model, name
         except Exception as error:
@@ -430,6 +466,7 @@ class EngineBase:
         finally:
             with self.cond:
                 self.loading = None
+                self.loading_since = None
         if message is not None:
             # here, not in the except clause: the error's traceback keeps the half-loaded model alive
             with self.cond:
@@ -456,7 +493,7 @@ class EngineBase:
             box = BoxEdit(self._ref_path(spec["refs"][0]), spec["box"], spec.get("margin"),
                           spec.get("box_mp", 1.0), spec.get("pin", True))
             spec = dict(spec, width=box.size[0], height=box.size[1], via=None, init=None)
-        name = spec.get("model") or self.wanted or self.current or next(iter(self.models))
+        name = spec.get("model") or self.wanted or self.current or self.last or next(iter(self.models))
         if name not in self.models:
             raise ValueError(f"unknown model {name!r}; installed: {', '.join(self.models)}")
         if spec.get("refs") and not self.models[name].can_edit:
@@ -526,7 +563,9 @@ class EngineBase:
                     "models": [{"name": m.name, "label": m.label, "can_edit": m.can_edit,
                                 "loaded": m.name in self.loaded} for m in self.models.values()],
                     "current": self.current, "wanted": self.wanted, "loading": self.loading,
-                    "keep_loaded": self.keep_loaded}
+                    "keep_loaded": self.keep_loaded, "unloading": self.unload_wanted,
+                    "loading_for": round(time.time() - self.loading_since, 1) if self.loading_since else None,
+                    "load_seconds": dict(self.load_seconds)}
 
     def _new_image_name(self):
         with self.number_lock:
@@ -540,7 +579,7 @@ class EngineBase:
             return f"img_{self.last_number:05d}_.png"
 
     def import_upload(self, name):
-        """Turn an uploaded file in the output directory (upload_<uuid>, written by Rampart Image Studio)
+        """Turn an uploaded file in the output directory (upload_<uuid>, written by Rampart Studio)
         into a gallery image: EXIF rotation applied, RGB, at most 4 MP, saved as the next
         img_NNNNN_.png.  The upload is removed either way.  -> {file, width, height}"""
         if not re.fullmatch(r"upload_[0-9a-f-]{36}", name):
@@ -601,9 +640,17 @@ class EngineBase:
             with self.cond:
                 idle_switch = lambda: (not self.queue and not self.active and self.wanted
                                        and self.wanted not in self.loaded)
-                while not self.queue and not self.active and not idle_switch():
+                idle_unload = lambda: not self.queue and not self.active and self.unload_wanted
+                while not self.queue and not self.active and not idle_switch() and not idle_unload():
                     self._expire()
                     self.cond.wait(60)
+                if idle_unload():
+                    self.unload_wanted = False
+                    self.last = self.current or self.last
+                    for name in list(self.loaded):
+                        self.log(f"unloading {self.models[name].label} (to free its memory)")
+                        self._unload(name)
+                    continue
                 # the oldest waiting job needs a model that is not loaded: switch once nothing is active;
                 # with nothing to do, load the model chosen in Studio
                 switch = (self.queue[0].request.model if self.queue and not self.active

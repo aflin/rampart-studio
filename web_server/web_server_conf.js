@@ -10,6 +10,8 @@ Help:
   ./web_server_conf.js help
   usage:
     rampart web_server_conf.js [start|stop|restart|letssetup|status|dump|help]
+    rampart web_server_conf.js adduser NAME [--admin]   (password on stdin)
+    rampart web_server_conf.js listusers
         start     -- start the http(s) server
         stop      -- stop the http(s) server
         restart   -- stop and restart the http(s) server
@@ -281,26 +283,40 @@ var serverConf = {
     //   },
 
     serverRoot:            working_directory,
+    dataRoot:              working_directory + '/data',
+
+    /* accounts (auth-conf.js): the APIs and the chat need a signed-in user */
+    authMod:               true,
+    authModConf:           working_directory + '/auth-conf.js',
+    rateLimit:             { "/apps/auth/login": { rate: 20, window: 60, key: "ip" } },
+
+    /* the chat sends attachments with each question; uploads are at most 40 MB */
+    maxBodySize:           64 * 1024 * 1024,
+
+    /* browsers ask whether a page file changed before reusing their copy (images set their own) */
+    cacheControl:          "no-cache",
+
+    /* https (studio.conf: HTTPS, set by setup.sh):
+         letsencrypt  certificates for RIS_DOMAIN from /etc/letsencrypt/live/, with the http
+                      server on port 80 redirecting to https and answering renewals; needs
+                      sudo ./studio.sh start (ports below 1024), and the server then runs as RIS_USER
+         files        RIS_SSL_KEY and RIS_SSL_CERT                                           */
+    secure:                !!process.env.RIS_HTTPS,
+    letsencrypt:           process.env.RIS_HTTPS === "letsencrypt" ? process.env.RIS_DOMAIN || "" : "",
+    redir:                 process.env.RIS_HTTPS === "letsencrypt",
+    sslKeyFile:            process.env.RIS_HTTPS === "files" ? process.env.RIS_SSL_KEY || "" : "",
+    sslCertFile:           process.env.RIS_HTTPS === "files" ? process.env.RIS_SSL_CERT || "" : "",
+    user:                  process.env.RIS_USER || "nobody",
 
     /* RIS_FOREGROUND=1: stay in the foreground (studio.sh on macOS, where rampart would
        daemonize through launchd, which is not available to an ssh session) */
     daemon:                process.env.RIS_FOREGROUND !== "1",
 
-    /* FLUX 3 Klein prompt upsampler for apps/ris.js.  Loaded once, after the
-       daemon fork (GPU state doesn't survive fork) and before server threads
-       start, so the global handle (and weightsDir) is copied to every thread.  initGen pools all
-       threads' requests into one continuously-batched engine. */
+    /* the weights' folder, for apps/ris.js and lib/studio-captions.js (copied to every thread).  The
+       prompt upsampler (pup) is no longer loaded here: it runs in a llama-server of its own
+       (lib/studio-llamaserver.js .pup, the Models page), so the web server uses no GPU. */
     preThreadFunc: function() {
-        var llamacpp = require("rampart-llamacpp");
-        var seqs = parseInt(process.env.RIS_ENHANCER_SEQS) || 8;   // captions generated at once
-        // layers on the GPU (of 32, plus 1 for the output layer); the rest run on the CPU, much slower
-        var gpuLayers = parseInt(process.env.RIS_ENHANCER_GPU_LAYERS);
-        if (isNaN(gpuLayers)) gpuLayers = -1;   // "all"
         weightsDir = rampart.utils.realPath(working_directory + "/../weights");
-        promptEnhancer = llamacpp.initGen(
-            weightsDir + "/flux-3-image-klein-pup/flux-3-image-klein-pup-Q4_K_M.gguf",
-            {gpuLayers: gpuLayers, nSeqMax: seqs, nCtx: seqs * 4096, flashAttn: "on"}
-        );
     },
 }
 
@@ -347,6 +363,34 @@ function myloggingfunc_alt (logdata, logline) {
 */
 
 
+/* accounts from the command line (studio.sh adduser, setup.sh):
+     rampart web_server_conf.js adduser NAME [--admin]   the password on stdin
+     rampart web_server_conf.js listusers                 "name level" per line          */
+function addUser(name, admin) {
+    var u = rampart.utils;
+    if (!name) {
+        u.fprintf(u.stderr, "usage: rampart web_server_conf.js adduser NAME [--admin]\n");
+        process.exit(1);
+    }
+    var auth = require(process.installPath + "/web_server/apps/auth.js");
+    u.fprintf(u.stderr, "Password for %s (at least 8 characters, shown as you type): ", name);
+    var password = String(u.readLine(u.stdin).next() || "").replace(/[\r\n]+$/, "");
+    var r = auth.createUser({ username: name, password: password, authLevel: admin ? 0 : 50 });
+    if (r.error) {
+        u.fprintf(u.stderr, "%s\n", r.error);
+        process.exit(1);
+    }
+    u.printf("created %s%s\n", r.username, admin ? " (administrator)" : "");
+}
+
+function listUsers() {
+    var auth = require(process.installPath + "/web_server/apps/auth.js");
+    var users = auth.listUsers() || {};   /* {name: record} */
+    Object.keys(users).forEach(function (name) {
+        rampart.utils.printf("%s %d\n", users[name].username || name, users[name].authLevel);
+    });
+}
+
 /* **************************************************** *
  *  process command line options and start/stop server  *
  * **************************************************** */
@@ -361,6 +405,102 @@ if(module && module.exports){
         var ret = require("rampart-webserver").web_server_conf(serverConf);
         delete ret.dumpObj;
         return ret;
+    }
+
+} else if (process.argv[2] == "adduser") {
+
+    addUser(process.argv[3], process.argv[4] == "--admin");
+
+} else if (process.argv[2] == "listusers") {
+
+    listUsers();
+
+} else if (process.argv[2] == "chaturl") {
+
+    /* studio.sh start, once: the chat server studio.conf used to name (CHAT_URL, CHAT_KEY) becomes
+       a model defined in the chat's settings like any other (for everyone; editable, deletable).
+       Prints "moved" when it did, so studio.sh can take the lines out of studio.conf. */
+    var cu = rampart.utils, url = process.env.RIS_CHAT_URL || "";
+    if (url) {
+        var cstore = require(process.scriptPath + "/lib/studio-store.js"), cllm = require(process.scriptPath + "/lib/studio-llm.js");
+        var cs = cstore.settings(), host = url.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+        var c = cllm.clean({ label: "Outside server (" + host + ")", url: url, apiKey: process.env.RIS_CHAT_KEY || "",
+                             reasoning: /^https?:\/\/[^\/]+\/?$/i.test(url) ? "llama" : "none", vision: "auto" }, false);
+        if (c.error) { cu.fprintf(cu.stderr, "CHAT_URL %s: %s\n", url, c.error); process.exit(1); }
+        var known = (cs.models || []).some(function (d) { return d.url === c.model.url; });
+        if (!known) {
+            c.model.id = "s_" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+            c.model.users = "all";
+            cs.models = (cs.models || []).concat([c.model]);
+            cstore.saveSettings(cs);
+        }
+        cu.printf("moved %s\n", url);
+    }
+
+} else if (process.argv[2] == "setlevel") {
+
+    /* rampart web_server_conf.js setlevel NAME admin|user: make an account an administrator
+       (level 0) or an ordinary user (50); its sessions too, so it takes effect without signing
+       in again */
+    var lu = rampart.utils, lname = process.argv[3], lvl = { admin: 0, user: 50 }[process.argv[4]];
+    if (!lname || lvl === undefined) {
+        lu.fprintf(lu.stderr, "usage: rampart web_server_conf.js setlevel NAME admin|user\n");
+        process.exit(1);
+    }
+    var lauth = require(process.installPath + "/web_server/apps/auth.js");
+    var lr = lauth.updateUser(lname, { authLevel: lvl });
+    if (lr.error) { lu.fprintf(lu.stderr, "%s: %s\n", lname, lr.error); process.exit(1); }
+    var ls = lauth.refreshSessions(lname);
+    lu.printf("%s is now %s (%d signed-in session%s updated)\n", lr.username, lvl === 0 ? "an administrator" : "an ordinary user",
+              ls.updated || 0, ls.updated === 1 ? "" : "s");
+
+} else if (process.argv[2] == "llm") {
+
+    /* the models Rampart Studio runs with rampart's llama-server, the chat model and the prompt
+       enhancer (pup) (studio.sh):
+         llm autostart   start each that was running when Rampart Studio stopped, and wait for it
+                         to load (the engine starts after them and sizes itself to what is left)
+         llm stop        stop them (they start again with Rampart Studio)
+         llm status      a line each                                                 */
+    var u = rampart.utils, llm = require(process.scriptPath + "/lib/studio-llamaserver.js");
+    var what = process.argv[3], r;
+    var parts = [["Chat model", llm, "llm/llama.log"], ["Prompt enhancer (pup)", llm.pup, "llm/pup/llama.log"]];
+    if (what == "autostart") {
+        /* PROMPT_ENHANCER=pup and pup never started (a new install, or one from before pup ran in a
+           llama-server): start it, on the web server's GPU (ENHANCER_GPU) */
+        if ((llm.confValue("PROMPT_ENHANCER") || process.env.RIS_PROMPT_ENHANCER || "pup") === "pup" && !llm.pup.config()) {
+            weightsDir = u.realPath(process.scriptPath + "/../weights");
+            var pc = require(process.scriptPath + "/lib/studio-captions.js").pupConfig("");
+            if (u.stat(pc.model)) { pc.running = true; llm.pup.saveConfig(pc); }
+        }
+        parts.forEach(function (x) {
+            r = x[1].autostart();
+            if (r.error) return u.fprintf(u.stderr, "%s: %s\n", x[0], r.error);
+            if (r.skipped) return;
+            var st0 = x[1].status();
+            u.printf("%s: loading %s (http://%s:%d)...\n", x[0], x[1].config().name, st0.host, st0.port);
+            var t0 = Date.now(), st;
+            while ((st = x[1].status()).state === "loading" && Date.now() - t0 < 300000) u.sleep(1);
+            u.printf("%s: %s\n", x[0], st.state === "ready" ? "ready" : st.state === "loading" ? "still loading; going on" :
+                     "did not start (" + st.state + "); see web_server/data/" + x[2]);
+        });
+    } else if (what == "stop") {
+        parts.forEach(function (x) {
+            if (x[1].status().running) { x[1].stop({ keep: true }); u.printf("%s stopped\n", x[0]); }
+        });
+    } else if (what == "status") {
+        parts.forEach(function (x) {
+            var st = x[1].status();
+            if (st.state == "stopped") {
+                if (x[1] === llm || st.paused) u.printf("%s (rampart's llama-server): not running%s\n", x[0],
+                                                       st.paused ? " (" + st.config.name + " starts again with Rampart Studio)" : "");
+            } else u.printf("%s (%s): %s, %s, http://%s:%d%s\n", x[0],
+                            st.engine === "momoe" ? "MoMoE" + (st.momoe && st.momoe.version ? " " + st.momoe.version : "") : "rampart's llama-server",
+                            st.config.name, st.state, st.host, st.port, st.config.gpu ? ", GPU " + st.config.gpu : "");
+        });
+    } else {
+        u.fprintf(u.stderr, "usage: rampart web_server_conf.js llm autostart|stop|status\n");
+        process.exit(1);
     }
 
 } else {

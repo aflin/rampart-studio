@@ -2,3 +2,5 @@
 release.sh export-ignore
 .gitattributes export-ignore
 install-studio.sh export-ignore
+sync-chat-demo.sh export-ignore
+demo/ export-ignore

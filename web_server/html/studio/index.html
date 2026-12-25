@@ -3,44 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rampart Image Studio</title>
-<script>
-  // the theme chosen with the header switch (none: follow the system), set before the page draws
-  try { var t = localStorage.getItem("ris-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
-</script>
+<title>Rampart Studio</title>
+<link rel="stylesheet" href="/css/studio-theme.css">
+<script src="/js/studio-theme.js"></script>
 <style>
-:root {
-  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e2dfd8;
-  --accent: #3b5bdb; --accent-ink: #fff; --tile: #ebe8e1; --danger: #c92a2a; --section: #f0efec;
-  color-scheme: light;
-}
-/* dark: when the system is (unless Light is chosen), or when Dark is chosen */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #141414; --panel: #1e1e1e; --ink: #ecebe8; --muted: #9a978f; --line: #2f2f2f;
-    --accent: #6d8bff; --accent-ink: #0d0d0d; --tile: #262626; --danger: #ff6b6b; --section: #2a2a2a;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #141414; --panel: #1e1e1e; --ink: #ecebe8; --muted: #9a978f; --line: #2f2f2f;
-  --accent: #6d8bff; --accent-ink: #0d0d0d; --tile: #262626; --danger: #ff6b6b; --section: #2a2a2a;
-  color-scheme: dark;
-}
+/* colours, type and sizes: css/studio-theme.css (and css/skin.css); this page's own names for them */
+:root { --panel: var(--surface); --ink: var(--text); --tile: var(--surface-2); --section: var(--surface-2);
+  --accent-ink: var(--accent-text); }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-.wrap { max-width: 1200px; margin: 0 auto; padding: 28px 20px 60px; }
-.themebtn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: transparent;
-  color: var(--ink); display: grid; place-items: center; padding: 0; cursor: pointer; }
-.themebtn:hover { background: var(--tile); }
-.themebtn svg { width: 18px; height: 18px; }
-.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 16px; }
-/* on a narrow screen the model line goes under the name, and the theme button stays beside them */
-h1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
-h1 span { color: var(--muted); font-weight: 400; font-size: 14px; white-space: nowrap; }
+  font: var(--font-size)/var(--line-height) var(--font); }
+.wrap { max-width: var(--page-width); margin: 0 auto; padding: 20px 20px 60px; }
+.galhead { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-size: 13px; color: var(--muted); }
+.owner { position: absolute; right: 6px; top: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+dialog.settings { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); color: var(--ink); padding: 18px 20px; width: min(440px, calc(100vw - 32px)); }
+dialog.settings::backdrop { background: rgba(0,0,0,.35); }
+dialog.settings h2 { font-size: 16px; margin: 0 0 12px; }
+dialog.settings h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 6px; }
+dialog.settings label { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin: 6px 0; }
+dialog.settings p { font-size: 13px; color: var(--muted); margin: 4px 0; }
+dialog.settings .links { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+dialog.settings .links a { color: var(--accent); }
+dialog.settings .close { display: flex; justify-content: flex-end; margin-top: 16px; }
+dialog.settings .close button { border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: var(--radius); padding: 6px 14px; cursor: pointer; }
 
-.composer { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.composer { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px; }
 textarea { width: 100%; min-height: 84px; resize: vertical; border: 0; outline: 0; background: transparent;
   color: var(--ink); font: inherit; font-size: 16px; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px;
@@ -49,33 +36,33 @@ textarea { width: 100%; min-height: 84px; resize: vertical; border: 0; outline: 
 .group[hidden] { display: none; }
 .label { color: var(--muted); font-size: 13px; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.chip { border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 999px;
+.chip { border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: var(--radius-pill);
   padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
 .toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
 .toggle[hidden] { display: none; }
 .toggle.off { opacity: .45; }
-select.model { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
+select.model { border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px;
   background: var(--panel); color: var(--ink); font: inherit; font-size: 13px; }
 .modelstate { font-size: 12px; color: var(--muted); }
 .modelstate.busy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px;
   border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite alternate; }
 @keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
-input.seed { width: 150px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
+input.seed { width: 150px; border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px;
   background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
 .spacer { flex: 1; }
-.go { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px;
+.go { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: var(--radius);
   padding: 9px 20px; font: inherit; font-weight: 600; cursor: pointer; }
 .hint { color: var(--muted); font-size: 12px; }
-.upload { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; font-size: 14px; cursor: pointer;
+.upload { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; font-size: 14px; cursor: pointer;
   color: var(--ink); }
 .upload input { display: none; }
 body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px; }
 .err { color: var(--danger); font-size: 13px; margin-top: 8px; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 22px; align-items: start; }
-.tile { position: relative; background: var(--tile); border-radius: 10px; overflow: hidden; cursor: pointer;
+.tile { position: relative; background: var(--tile); border-radius: var(--radius); overflow: hidden; cursor: pointer;
   aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center; border: 0; padding: 0; width: 100%; }
 .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tile .state { color: var(--muted); font-size: 13px; text-align: center; padding: 12px; }
@@ -92,7 +79,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
 .set button { border: 0; padding: 0; background: var(--tile); cursor: pointer; min-width: 0; min-height: 0; overflow: hidden; }
 .set button:hover img { opacity: .85; }
 .badge { position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px;
-  padding: 2px 7px; border-radius: 999px; pointer-events: none; }
+  padding: 2px 7px; border-radius: var(--radius-pill); pointer-events: none; }
 .empty { color: var(--muted); text-align: center; padding: 60px 0; grid-column: 1 / -1; }
 
 .viewer { position: fixed; inset: 0; background: rgba(0,0,0,.82); display: flex; gap: 20px; padding: 24px;
@@ -101,21 +88,21 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
 .pic { position: absolute; inset: 0; background-repeat: no-repeat; cursor: grab; touch-action: none; }
 .pic.dragging { cursor: grabbing; }
 .zoomhint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.55);
-  color: #fff; font-size: 12px; padding: 2px 10px; border-radius: 999px; pointer-events: none; transition: opacity .6s; }
+  color: #fff; font-size: 12px; padding: 2px 10px; border-radius: var(--radius-pill); pointer-events: none; transition: opacity .6s; }
 .meta { width: 340px; max-height: calc(100vh - 48px); overflow: auto; background: var(--panel); color: var(--ink);
-  border-radius: 12px; padding: 16px; font-size: 14px; flex-shrink: 0; }
+  border-radius: var(--radius-lg); padding: 16px; font-size: 14px; flex-shrink: 0; }
 .meta p { margin: 0 0 12px; white-space: pre-wrap; }
 .meta .k { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
 .meta details { margin-bottom: 12px; }
 .meta summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .actions button, .actions a { border: 1px solid var(--line); background: transparent; color: var(--ink);
-  border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; text-decoration: none; }
+  border-radius: var(--radius); padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; text-decoration: none; }
 .actions .primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .actions .primary small { opacity: .75; }
 .actions button:disabled { opacity: .35; cursor: default; }
 .actions .del { color: var(--danger); }
-.meta textarea, .meta input.desc { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+.meta textarea, .meta input.desc { width: 100%; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px;
   background: transparent; color: var(--ink); font: inherit; font-size: 13px; margin: 0 0 8px; }
 .meta textarea { min-height: 60px; resize: vertical; }
 .meta .chips { margin-bottom: 8px; }
@@ -137,7 +124,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
 .nav.prev { left: 8px; } .nav.next { right: 8px; }
 .nav[hidden] { display: none; }
 .counter { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.55);
-  color: #fff; font-size: 12px; padding: 2px 10px; border-radius: 999px; }
+  color: #fff; font-size: 12px; padding: 2px 10px; border-radius: var(--radius-pill); }
 .counter[hidden] { display: none; }
 .pic.selecting { cursor: crosshair; }
 .selbox { position: absolute; border: 2px solid #ffd43b; box-shadow: 0 0 0 9999px rgba(0,0,0,.35);
@@ -145,7 +132,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
 .selbox[hidden] { display: none; }
 .meta .note { color: var(--muted); font-size: 12px; margin: -2px 0 8px; }
 /* the panel's three parts (upscale, edit, what the image is) on cards; the edit tools' shaded */
-.meta .sec { border: 1px solid var(--line); border-radius: 10px; padding: 12px 12px 0; margin-bottom: 12px; }
+.meta .sec { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 12px 0; margin-bottom: 12px; }
 .meta .sec:last-child { margin-bottom: 0; }
 .meta .sec > :last-child { margin-bottom: 12px; }
 .meta .editsec { background: var(--section); }
@@ -156,13 +143,20 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   .meta { width: 100%; max-height: none; }
 }
 </style>
+<link rel="stylesheet" href="/css/skin.css">
 </head>
 <body>
+<header class="studio-bar">
+  <span class="brand">Rampart Studio</span>
+  <nav class="apps" aria-label="Rampart Studio"><a href="/chat/">Chat</a><a class="on" href="/studio/">Images</a><a href="/models/" id="modelsNav" hidden>Models</a></nav>
+  <span class="bar-sub" id="modelName"></span>
+  <span class="grow"></span>
+  <span class="who" id="who"></span>
+  <button class="bar-btn" id="settingsBtn" type="button">Settings</button>
+  <a class="bar-btn" href="/apps/auth/logout">Sign out</a>
+  <button class="theme-toggle" type="button"></button>
+</header>
 <div class="wrap">
-  <div class="head">
-    <h1>Rampart Image Studio <span id="modelName">FLUX 3 Image Klein</span></h1>
-    <button class="themebtn" id="theme" type="button"></button>
-  </div>
 
   <form class="composer" id="form">
     <textarea id="prompt" placeholder="Describe the image you want…" autofocus></textarea>
@@ -176,7 +170,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
         <div class="chips" id="aspects"></div></div>
       <div class="group" id="sizeGroup"><span class="label">Size</span>
         <div class="chips" id="sizes"></div></div>
-      <label class="toggle" title="Expands your prompt into the full scene caption the model expects. Recommended by Black Forest Labs; turn off only if you are writing a complete, detailed caption yourself.">
+      <label class="toggle" id="upsampleLabel" title="Expands your prompt into the full scene caption the model expects. Recommended by Black Forest Labs; turn off only if you are writing a complete, detailed caption yourself.">
         <input type="checkbox" id="upsample"> Enhance prompt</label>
       <label class="toggle" id="varietyLabel" title="Write a different enhanced caption for each preview, for more varied ideas. Needs Enhance prompt.">
         <input type="checkbox" id="variety"> Variety</label>
@@ -190,8 +184,26 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     <div class="err" id="err" hidden></div>
   </form>
 
+  <div class="galhead" id="galhead" hidden><span>Showing</span><div class="chips" id="galview"></div></div>
   <div class="grid" id="grid"></div>
 </div>
+
+<dialog class="settings" id="settings">
+  <h2>Settings</h2>
+  <div id="adminSettings" hidden>
+    <h3>Images (administrators)</h3>
+    <label><input type="checkbox" id="setModelSwitch"> <span>Users may switch the image model.
+      <br><small>A switch unloads the other model for everyone, once the images in progress are done.</small></span></label>
+    <p id="settingsNote"></p>
+  </div>
+  <h3>Account</h3>
+  <div class="links">
+    <a href="/apps/auth/force-reset">Change password</a>
+    <a id="usersLink" href="/apps/auth/admin/" hidden>Manage users and sessions</a>
+    <a href="/chat/">Chat settings (models, MCP servers, web search)</a>
+  </div>
+  <div class="close"><button type="button" id="settingsClose">Close</button></div>
+</dialog>
 
 <div class="viewer" id="viewer" hidden>
   <button class="close" id="close" aria-label="Close">×</button>
@@ -267,43 +279,26 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
       el.appendChild(b);
     });
   }
+  /* Enhance prompt works now? (studio.conf PROMPT_ENHANCER: pup, chat (the chat model Rampart Studio
+     runs, only while it runs) or none; me.json says).  The saved choice is kept, just not used. */
+  function enhanceReady() { return !me || !me.enhance || me.enhance.ready; }
+  function upsampling() { return prefs.upsample && enhanceReady(); }
+  var UPSAMPLE_TITLE = $("upsampleLabel").title;
+  function syncEnhance() {
+    var en = me && me.enhance, ready = enhanceReady();
+    $("upsample").disabled = !ready;
+    $("upsample").checked = upsampling();
+    $("upsampleLabel").classList.toggle("off", !ready);
+    $("upsampleLabel").title = !ready ? en.why : UPSAMPLE_TITLE +
+      (en && en.mode === "chat" ? " Written here by the chat model Rampart Studio runs." : "");
+    syncMode();
+  }
   function syncMode() {
     $("sizeGroup").hidden = prefs.mode !== "full";
     $("varietyLabel").hidden = prefs.mode !== "preview";
-    $("variety").disabled = !prefs.upsample;
-    $("varietyLabel").classList.toggle("off", !prefs.upsample);
+    $("variety").disabled = !upsampling();
+    $("varietyLabel").classList.toggle("off", !upsampling());
   }
-  // the color theme, one button cycling Auto (follow the system) -> Light -> Dark; remembered in this browser
-  (function () {
-    var svg = function (body) {
-      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
-        'stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
-    };
-    var THEMES = [
-      { id: "auto", name: "Auto (follows your system)",
-        icon: svg('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>') },
-      { id: "light", name: "Light",
-        icon: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>') },
-      { id: "dark", name: "Dark",
-        icon: svg('<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>') }
-    ];
-    var b = $("theme"), i = Math.max(0, THEMES.map(function (t) { return t.id; }).indexOf(document.documentElement.dataset.theme || "auto"));
-    function show() {
-      var t = THEMES[i], next = THEMES[(i + 1) % THEMES.length];
-      b.innerHTML = t.icon;
-      b.title = "Theme: " + t.name + ". Click for " + next.name.replace(/ \(.*/, "") + ".";
-      b.setAttribute("aria-label", b.title);
-    }
-    b.onclick = function () {
-      i = (i + 1) % THEMES.length;
-      var id = THEMES[i].id;
-      if (id === "auto") delete document.documentElement.dataset.theme;
-      else document.documentElement.dataset.theme = id;
-      try { if (id === "auto") localStorage.removeItem("ris-theme"); else localStorage.setItem("ris-theme", id); } catch (e) {}
-      show();
-    };
-    show();
-  })();
   chips($("modes"), MODES, "mode", syncMode);
   chips($("aspects"), ASPECTS, "aspect");
   chips($("sizes"), SIZES, "size");
@@ -313,11 +308,20 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   $("variety").onchange = function () { prefs.variety = this.checked; savePrefs(); };
   syncMode();
 
-  function post(path, body) {
-    return fetch(API + path, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  // the API needs a signed-in user (else 401/403: off to the sign-in form) and, for POSTs, the CSRF token
+  var me = null;
+  function toLogin() { location.href = "/apps/auth/login?returnTo=" + encodeURIComponent(location.pathname); }
+  function answer(r) {
+    if (r.status === 401 || r.status === 403) { toLogin(); throw new Error("Signed out"); }
+    return r.json();
   }
-  function get(path) { return fetch(API + path).then(function (r) { return r.json(); }); }
+  function csrf() { return me ? me.csrf : ""; }
+  function post(path, body) {
+    return fetch(API + path, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+      body: JSON.stringify(body) }).then(answer);
+  }
+  function get(path) { return fetch(API + path, { credentials: "same-origin" }).then(answer); }
   // the job id makes each image's URL unique: the server lets browsers cache images for good,
   // and a file name alone has been reused (after deletions, and by earlier installs on the same host)
   function src(f, job) { return API + "image.png?f=" + encodeURIComponent(f) + "&j=" + encodeURIComponent(job.id); }
@@ -353,6 +357,11 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
       t.appendChild(img(job.files[0], job));
       t.onclick = function () { openViewer(job, 0); };
     }
+    if (me && job.owner && job.owner !== me.user) {
+      var who = document.createElement("span");
+      who.className = "owner"; who.textContent = job.owner;
+      t.appendChild(who);
+    }
     var badge = document.createElement("span");
     badge.className = "badge";
     badge.textContent = job.kind === "preview" ? "Previews" : KIND_LABEL[job.kind] ? KIND_LABEL[job.kind] + " · " + mpLabel(job) : mpLabel(job);
@@ -370,7 +379,24 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   }
 
   function loadGallery() {
-    get("gallery.json?limit=200").then(function (r) { jobs = r.images || []; render(); });
+    var all = me && me.admin && prefs.galleryAll;
+    get("gallery.json?limit=200" + (all ? "&all=1" : "")).then(function (r) { jobs = r.images || []; render(); });
+  }
+  // administrators: their own images, or everyone's
+  function setupGalleryView() {
+    if (!me || !me.admin) return;
+    $("galhead").hidden = false;
+    var views = [["mine", "My images"], ["all", "All users"]];
+    $("galview").innerHTML = views.map(function (v) {
+      return '<button type="button" class="chip" data-v="' + v[0] + '" aria-pressed="' + ((v[0] === "all") === !!prefs.galleryAll) + '">' + v[1] + '</button>';
+    }).join("");
+    $("galview").querySelectorAll(".chip").forEach(function (c) {
+      c.onclick = function () {
+        prefs.galleryAll = c.dataset.v === "all"; savePrefs();
+        $("galview").querySelectorAll(".chip").forEach(function (o) { o.setAttribute("aria-pressed", o === c); });
+        loadGallery();
+      };
+    });
   }
 
   function showError(msg) { var e = $("err"); e.textContent = msg; e.hidden = !msg; }
@@ -400,7 +426,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     if (!prompt) { showError("Enter a prompt first."); return; }
     var m = selectedModel();
     start("generate.json", { prompt: prompt, mode: prefs.mode, aspect: prefs.aspect, size: prefs.size,
-                             upsample: prefs.upsample, variety: prefs.variety, seed: $("seed").value.trim(),
+                             upsample: upsampling(), variety: prefs.variety, seed: $("seed").value.trim(),
                              model: m ? m.name : null }, "Sending…");
   }
 
@@ -409,9 +435,9 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     if (!/^image\//.test(file.type || "image/")) { showError("That is not an image file."); return; }
     showError("");
     var ph = pendingTile("Uploading…");
-    fetch(API + "upload.json?name=" + encodeURIComponent(file.name || ""), { method: "POST",
-      headers: { "Content-Type": file.type || "image/unknown" }, body: file })
-      .then(function (r) { return r.json(); })
+    fetch(API + "upload.json?name=" + encodeURIComponent(file.name || ""), { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": file.type || "image/unknown", "X-CSRF-Token": csrf() }, body: file })
+      .then(answer)
       .then(function (job) {
         if (job.error) throw new Error(job.error);
         jobs.unshift(job);
@@ -788,10 +814,12 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
       '<div class="k">Details</div><p>' +
         (isPreview ? "Preview " + (index + 1) + " of " + job.files.length + " · " : KIND_LABEL[job.kind] ? KIND_LABEL[job.kind] + " · " : "") +
         job.width + "×" + job.height + (job.seed != null ? " · seed " + job.seed : "") + (secs && !isUpload ? " · " + secs : "") +
-        (job.model && !isUpload ? " · " + esc(modelLabel(job.model)) : "") + '</p>' +
+        (job.model && !isUpload ? " · " + esc(modelLabel(job.model)) : "") +
+        (me && job.owner && job.owner !== me.user ? " · by " + esc(job.owner) : "") + '</p>' +
       '<div class="actions">' +
         (isUpload || isEdit ? '' : '<button data-a="reuse">Use prompt</button><button data-a="seed">Use prompt + seed</button>') +
         '<a href="' + src(f, job) + '" download="' + name + '.png">Download</a>' +
+        '<a href="/chat/?image=' + encodeURIComponent(job.id) + '&index=' + index + '" title="Open a chat with this image attached, to ask about it or have the chat model work with it">Ask in Chat</a>' +
         '<button data-a="del" class="del">' + (isPreview ? "Delete all 4" : "Delete") + '</button>' +
       '</div></div>';
     if ($("change")) {
@@ -846,7 +874,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
         } else if (a === "reuse" || a === "seed") {
           $("prompt").value = job.prompt;
           $("seed").value = a === "seed" ? job.seed : "";
-          prefs.upsample = !!job.upsample; $("upsample").checked = prefs.upsample;
+          prefs.upsample = !!job.upsample; $("upsample").checked = upsampling();
           if (job.kind === "preview" && job.upsample) { prefs.variety = !!job.variety; $("variety").checked = prefs.variety; }
           savePrefs(); syncMode();
           closeViewer(); $("prompt").focus();
@@ -931,12 +959,45 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
         return '<option value="' + esc(m.name) + '"' + (m.name === prefs.model ? " selected" : "") + '>' + esc(m.label) + '</option>';
       }).join("");
       $("modelGroup").hidden = MODELS.length < 2;
+      // switching unloads the other model for everyone: administrators only, unless they allow it
+      $("model").disabled = !r.maySwitch;
+      $("model").title = r.maySwitch
+        ? "The model for new images, edits and upscales. Choosing one loads it once the images in progress are done, which takes a few seconds."
+        : "The model loaded now. Only administrators can switch it, since that switches it for everyone.";
       showModel();
       if (r.loading || (r.wanted && !MODELS.some(function (m) { return m.name === r.wanted && m.loaded; }))) watchModel();
     }).catch(function () {});
   }
-  loadModels();
-  loadGallery();
+  function setupSettings() {
+    $("settingsBtn").onclick = function () {
+      $("adminSettings").hidden = !me.admin; $("usersLink").hidden = !me.admin; $("settingsNote").textContent = "";
+      if (me.admin) get("settings.json").then(function (s) { $("setModelSwitch").checked = !!s.imageModelSwitch; });
+      $("settings").showModal();
+    };
+    $("settingsClose").onclick = function () { $("settings").close(); };
+    $("setModelSwitch").onchange = function () {
+      post("settings.json", { imageModelSwitch: this.checked }).then(function (s) {
+        $("settingsNote").textContent = "Saved.";
+      }).catch(function (e) { $("settingsNote").textContent = e.message; });
+    };
+  }
+  /* with the chat model writing captions, Enhance prompt comes and goes with it: look again now and then */
+  function recheckEnhance() {
+    if (!me || !me.enhance || me.enhance.mode !== "chat" || document.hidden) return;
+    get("me.json").then(function (info) { me.enhance = info.enhance; syncEnhance(); }).catch(function () {});
+  }
+  setInterval(recheckEnhance, 30000);
+  document.addEventListener("visibilitychange", recheckEnhance);
+  get("me.json").then(function (info) {
+    me = info;
+    syncEnhance();
+    $("who").textContent = me.user + (me.admin ? " (administrator)" : "");
+    $("modelsNav").hidden = !me.admin;
+    setupSettings();
+    setupGalleryView();
+    loadModels();
+    loadGallery();
+  }).catch(function () {});
 })();
 </script>
 </body>

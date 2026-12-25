@@ -1,27 +1,46 @@
-# Rampart Image Studio settings for this machine.  setup.sh copies this file to studio.conf
+# Rampart Studio settings for this machine.  setup.sh copies this file to studio.conf
 # (not tracked by git); edit that copy.  Read by studio.sh.
 
-RAMPART=               # the rampart that Rampart Image Studio runs on (setup.sh fills this in)
-WEB_PORT=8088          # Rampart Image Studio at http://<host>:WEB_PORT/studio/ (setup.sh asks for it and HOST)
+RAMPART=               # the rampart that Rampart Studio runs on (setup.sh fills this in)
+WEB_PORT=8088          # Rampart Studio at http://<host>:WEB_PORT/ (setup.sh asks for it and HOST)
 HOST=127.0.0.1         # address to listen on: 127.0.0.1 this machine only, 0.0.0.0 every interface
+HTTPS=                 # https: letsencrypt, files, or empty for none (setup.sh asks when HOST is not 127.0.0.1)
+DOMAIN=                # HTTPS=letsencrypt: the domain name (setup.sh sets WEB_PORT=443; start with sudo)
+SSL_KEY=               # HTTPS=files: the private key's full path
+SSL_CERT=              # HTTPS=files: the certificate's full path, with its chain
+LLM_PORT=8190          # the chat model Rampart Studio runs itself (the Models page), on 127.0.0.1
+PUP_PORT=              # the prompt enhancer's (pup's) llama-server, on 127.0.0.1 (empty: LLM_PORT + 1)
+SANDBOX_PATHS=         # extra paths the chat's code sandbox may see, space-separated, in quotes:
+                       # read-only, or rw:PATH to let code change them, e.g.
+                       # SANDBOX_PATHS="/opt/tools /usr/local/bin rw:/srv/scratch"
+                       # (Rampart Studio's own folder is refused; ./studio.sh restart after a change)
 ENGINE_PORT=8189       # RIS Engine, always on 127.0.0.1
 
 # GPUs, numbered as nvidia-smi does (empty: all visible GPUs).  With two GPUs give each
 # part its own, the prompt enhancer on the smaller one, e.g. ENHANCER_GPU=0 ENGINE_GPU=1;
 # setup.sh asks when there are several.  The engine uses one GPU; the enhancer can be split
 # across several, e.g. ENHANCER_GPU=0,2.
-# On one GPU the enhancer loads first and the engine takes what is left: model weights
-# that do not fit stream from CPU memory each step, which costs speed but not quality.
-#   24 GB or more: everything stays on the GPU
-#   12-16 GB:      runs; image steps up to 2x slower on 12 GB
-#   8 GB:          set ENHANCER_GPU_LAYERS to about 16 (captions get much slower) and
-#                  ENGINE_ARGS="--working-memory 1.5" (images up to 2 MP)
+# ENHANCER_GPU is where the chat model Rampart Studio runs and the prompt enhancer (pup) go
+# unless the Models page chooses another GPU for them; the Models page also moves the engine
+# (it changes ENGINE_GPU here).  On one GPU the enhancer loads first and the engine takes what is left:
+# model weights that do not fit stream from CPU memory each step, which costs speed but not
+# quality.  On a GPU under 24 GB, set PROMPT_ENHANCER=chat (below) rather than give the
+# enhancer's 7 GB to it: the chat model, and images, then have the room.
 ENGINE_GPU=
 ENHANCER_GPU=
 
-ENHANCER_SEQS=8        # captions the enhancer writes at once (each reserves 4096 tokens, ~0.2 GB)
-ENHANCER_GPU_LAYERS=all  # enhancer layers on the GPU (of 33); the rest run on the CPU, ~2 s per layer per caption
-MODELS=klein           # image models installed: klein, ming or klein,ming (setup.sh asks); the first loads at start
+PROMPT_ENHANCER=       # who writes the Images page's enhanced captions (setup.sh fills it in; empty: pup):
+                       #   pup:  FLUX 3 Image Klein's prompt upsampler, the best captions; about 7 GB of
+                       #         GPU memory while loaded (for 32 GB or more, or a GPU of its own); in a
+                       #         llama-server of its own, loaded on the Models page
+                       #   chat: the chat model Rampart Studio runs writes them (pup's instructions and
+                       #         examples); no memory of its own, only while that model runs; nearly
+                       #         as good (recommended under 24 GB)
+                       #   none: prompts go to the image model as written
+                       # (setup.sh recommends one for the GPU's memory; the Models page changes it)
+
+ENHANCER_SEQS=8        # pup: captions it writes at once (each reserves 4096 tokens, ~0.2 GB)
+MODELS=klein           # image models installed: klein, ming or ming,klein (setup.sh asks); the first loads at start
 KEEP_MODELS_LOADED=0   # 1: keep every model loaded once used, for GPUs with room for both (about 24 GB;
                        # on a Mac about 50 GB of memory);
                        # 0: one at a time, the other unloaded when Studio's Model box switches

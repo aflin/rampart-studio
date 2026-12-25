@@ -8,9 +8,10 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 export PYTHONPYCACHEPREFIX=$PWD/pycache
 # python3r is a wrapper script that runs rampart's python as a child; launch the
 # interpreter itself so the pid we record is the server's.  PYTHON3R (set by studio.sh)
-# is the python3r of the rampart that Rampart Image Studio uses; otherwise the one on the PATH.
+# is the python3r of the rampart that Rampart Studio uses; otherwise the one on the PATH.
 PY3R=${PYTHON3R:-$(command -v python3r || echo /usr/local/rampart/bin/python3r)}
-PY=${PYTHON:-$("$PY3R" -c 'import sys; print(sys.executable)')}
+WINDOWS=; case $(uname -s) in MINGW*|MSYS*) WINDOWS=1 ;; esac   # Windows, in Git Bash
+PY=${PYTHON:-$("$PY3R" -c 'import sys; print(sys.executable)' | tr -d '\r')}
 # the CUDA and cuDNN libraries from PyTorch's packages, first: cuDNN and some kernels load
 # libraries by name, which would otherwise find a CUDA toolkit's copies (possibly built
 # for another CUDA version) through the system's library cache
@@ -18,6 +19,8 @@ for d in "$PWD"/pylib/nvidia/*/lib; do
     [ -d "$d" ] && LD_LIBRARY_PATH=$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 done
 export LD_LIBRARY_PATH
+# Windows finds DLLs on the PATH (PyTorch adds its own folders itself)
+[ -n "$WINDOWS" ] && for d in "$PWD"/pylib/nvidia/*/bin; do [ -d "$d" ] && PATH=$d:$PATH; done
 PIDFILE=engine.pid ARGSFILE=engine.args LOG=engine.log   # previous run's log kept as .old
 cmd=$1; shift
 
@@ -49,7 +52,9 @@ start() {
     # without a C compiler torch.compile cannot start, so run uncompiled (not saved in
     # engine.args: a restart after installing one compiles again)
     local extra=()
-    if [ "$(uname -s)" = Linux ] && ! have_cc && [[ " $* " != *" --no-compile "* ]]; then
+    if [ -n "$WINDOWS" ] && [[ " $* " != *" --no-compile "* ]]; then
+        extra=(--no-compile)       # torch.compile needs Triton, which PyTorch does not ship for Windows
+    elif [ "$(uname -s)" = Linux ] && ! have_cc && [[ " $* " != *" --no-compile "* ]]; then
         echo "No C compiler (gcc or clang) found: the engine runs without torch.compile, about 10% slower."
         echo "  For full speed install one (sudo apt install gcc, or sudo dnf install gcc) and restart."
         extra=(--no-compile)
@@ -93,7 +98,10 @@ stop() {
 # address:port the engine listens on (ss on Linux, lsof on macOS)
 listening() {
     local pid; pid=$(cat $PIDFILE)
-    if command -v ss >/dev/null; then
+    if [ -n "$WINDOWS" ]; then        # netstat knows Windows' own process numbers, not Git Bash's
+        local wpid; wpid=$(ps -p "$pid" -o winpid= 2>/dev/null | tr -d ' ')
+        netstat -ano 2>/dev/null | tr -d '\r' | awk -v p="$wpid" '$1 == "TCP" && $4 == "LISTENING" && $5 == p {print $2}'
+    elif command -v ss >/dev/null; then
         ss -ltnp 2>/dev/null | grep "pid=$pid," | awk '{print $4}'
     else
         lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}'

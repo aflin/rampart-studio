@@ -1,4 +1,4 @@
-Rampart Image Studio, including its RIS Engine, is MIT licensed (see LICENSE).
+Rampart Studio, including its RIS Engine, is MIT licensed (see LICENSE).
 
 The model code in engine/ris_engine/dit.py, engine/ris_engine/autoencoder.py,
 engine/ris_engine/text_encoder.py and engine/ris_engine/fp8.py contains portions derived

@@ -23,6 +23,46 @@ def align(n, to=256):
     return (n + to - 1) // to * to
 
 
+def physical_ram():
+    """the machine's memory in bytes (os.sysconf is not on Windows: GlobalMemoryStatusEx there)"""
+    import os
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                       [(n, ctypes.c_ulonglong) for n in ("total", "avail", "page_total", "page_avail",
+                                                           "virt_total", "virt_avail", "ext_avail")]
+        st = Status()
+        st.length = ctypes.sizeof(Status)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+        return st.total
+
+
+def gpu_free(device):
+    """(free, total) GPU memory in bytes.  On Windows CUDA's own count misses other processes' memory
+    (a chat model's), and the driver does not refuse too much: it spills the excess into system memory
+    (sysmem fallback), and every image step then crawls.  There nvidia-smi's count, which has them,
+    is used when it is lower."""
+    import os
+    free, total = torch.cuda.mem_get_info(device)
+    if os.name == "nt":
+        try:
+            import subprocess
+            uuid = str(torch.cuda.get_device_properties(device).uuid).lower()
+            out = subprocess.run(["nvidia-smi", "--query-gpu=uuid,memory.free", "--format=csv,noheader,nounits"],
+                                 capture_output=True, text=True, timeout=20).stdout
+            for line in out.splitlines():
+                u, _, f = line.partition(",")
+                if uuid and uuid in u.strip().lower() and f.strip().isdigit():
+                    free = min(free, int(f) * 2**20)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return free, total
+
+
 def tensor_bytes(module):
     return sum(t.nbytes for t in (*module.parameters(), *module.buffers()))
 
@@ -105,6 +145,12 @@ class WeightStream:
         self.next_run = self.next_copy = 0
         if self.slots is None:
             self.slots = self._new_slots()
+        # the copies write the slots on their own stream: first, the work already queued on this one.
+        # A lazy stream's slots are new memory from PyTorch's cache, which kernels still queued here
+        # (the previous image's) may be using; written before they ran, the text encoder's first
+        # layers got corrupted weights, and with them every prompt (unrelated images, steadily once
+        # the cache's layout had settled)
+        self.copy_stream.wait_stream(torch.cuda.current_stream())
         for _ in self.slots:
             self._copy_next()
 

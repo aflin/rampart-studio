@@ -27,7 +27,7 @@ import torch
 from PIL import Image
 
 from ..base import Model, reference_image, start_tokens
-from ..stream import STREAM_SLOTS, GiB, tensor_bytes
+from ..stream import STREAM_SLOTS, GiB, gpu_free, physical_ram, tensor_bytes
 from .common import Checkpoint
 from .dit import MingDiT
 from .schedule import set_schedules
@@ -52,8 +52,8 @@ class MingEngine(Model):
         self.device = device
         self.dit = self.text = None
         t0 = time.time()
-        free, total = torch.cuda.mem_get_info(device)
-        ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        free, total = gpu_free(device)
+        ram = physical_ram()
         if torch.cuda.get_device_properties(device).is_integrated or total > 0.8 * ram:
             budget = math.inf  # memory shared with the CPU (DGX Spark): streaming would only copy RAM to RAM
         else:

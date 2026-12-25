@@ -1,0 +1,1583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Models · Rampart Studio</title>
+<link rel="stylesheet" href="/css/studio-theme.css">
+<script src="/js/studio-theme.js"></script>
+<style>
+/* Rampart Studio's Models page (administrators): the chat model Rampart Studio runs with rampart's
+   llama-server, the models on this machine, and getting more (rampart's catalog, Hugging Face).
+   Colours and sizes: css/studio-theme.css (and css/skin.css). */
+body { margin: 0; background: var(--bg); color: var(--text); font: var(--font-size)/var(--line-height) var(--font); }
+.wrap { max-width: var(--page-width); margin: 0 auto; padding: 20px 16px 60px; box-sizing: border-box; }
+h2 { font-size: 17px; margin: 28px 0 10px; }
+h2 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 8px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.grow { flex: 1; }
+.muted, .note { color: var(--muted); font-size: 13px; }
+.note { margin: 6px 0 0; }
+.mono { font-family: var(--font-mono); font-size: 12.5px; word-break: break-all; }
+button, .btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--text);
+  border-radius: var(--radius); padding: 6px 12px; cursor: pointer; }
+button:hover { background: var(--surface-2); }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.danger { color: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text], input[type=search], select { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); color: var(--text); box-sizing: border-box; }
+.badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--muted); }
+.badge.ok { background: var(--success-bg); color: var(--text); }
+.badge.warn { background: var(--accent-soft); color: var(--text); }
+.badge.bad { background: var(--danger-bg); color: var(--danger); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: 14px; }
+th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+tr:last-child td { border-bottom: 0; }
+td.num { white-space: nowrap; }
+.bar { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; min-width: 120px; flex: 1; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.membar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+.membar i { display: block; height: 100%; }
+.membar .chat, .memlegend .chat { background: var(--accent); }
+.membar .image, .memlegend .image { background: var(--mem-image, #e8890c); }
+.membar .free, .memlegend .free { background: var(--surface-3, #d9d6cf); }
+.membar .over { background: var(--danger); }
+.membar .pup, .memlegend .pup { background: var(--mem-pup, #8b5cf6); }
+.membar .other, .memlegend .other { background: var(--mem-other, #9a978f); }
+.membar .cache, .memlegend .cache { background: repeating-linear-gradient(135deg, var(--mem-other, #9a978f) 0 3px, var(--surface-3, #d9d6cf) 3px 6px); }
+.gpubar + .gpubar { margin-top: 14px; }
+.gpubar .gpuname { font-size: 13px; margin-bottom: 4px; }
+.memlegend { gap: 14px; margin-top: 8px; font-size: 13px; }
+.memlegend span { display: inline-flex; align-items: center; gap: 6px; }
+.memlegend b { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.pager { justify-content: center; margin-top: 12px; gap: 4px; }
+.pager button { min-width: 36px; padding: 5px 9px; }
+.pager button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.pager .gap { color: var(--muted); padding: 0 4px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tabs button { border-radius: var(--radius-pill); }
+.tabs button.on { background: var(--accent-soft); border-color: var(--accent); }
+.list { display: grid; gap: 8px; }
+.item { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.item .name { font-weight: 600; }
+a.hf { color: var(--muted); text-decoration: none; font-size: 12.5px; }
+a.hf.name { color: var(--text); font-size: 14px; }
+a.hf:hover { color: var(--accent); text-decoration: underline; }
+.item .opts { margin-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.item label { display: inline-flex; gap: 5px; align-items: center; }
+pre.log { max-height: 260px; overflow: auto; background: var(--code-bg); color: #ddd; padding: 10px; border-radius: var(--radius);
+  font-size: 12px; white-space: pre-wrap; }
+dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); color: var(--text);
+  padding: 18px 20px; width: min(560px, calc(100vw - 32px)); box-sizing: border-box; box-shadow: var(--shadow); }
+dialog::backdrop { background: var(--overlay); }
+dialog .field { display: grid; gap: 4px; margin: 12px 0; font-size: 14px; }
+dialog .field select, dialog .field input { width: 100%; }
+.error { color: var(--danger); font-size: 14px; margin-top: 8px; }
+[hidden] { display: none !important; }
+@media (max-width: 700px) { .hide-narrow { display: none; } }
+</style>
+</head>
+<body>
+<header class="studio-bar">
+  <span class="brand">Rampart Studio</span>
+  <nav class="apps" aria-label="Rampart Studio"><a href="/chat/">Chat</a><a href="/studio/">Images</a><a class="on" href="/models/">Models</a></nav>
+  <span class="grow"></span>
+  <span class="who" id="who"></span>
+  <a class="bar-btn" href="/apps/auth/admin/">Users</a>
+  <a class="bar-btn" href="/apps/auth/logout">Sign out</a>
+  <button class="theme-toggle" type="button"></button>
+</header>
+<div class="wrap">
+  <p id="notAdmin" class="card" hidden>This page is for administrators.</p>
+  <div id="page" hidden>
+    <h2>Memory <small>what the chat model, the prompt enhancer and the image model use, and what is free</small></h2>
+    <div class="card" id="memCard">
+      <div id="memBars"></div>
+      <p class="note" id="memText"></p>
+    </div>
+    <h2>Chat model run by Rampart Studio <small>rampart's llama-server or MoMoE, one model at a time; everyone can chat with it</small></h2>
+    <div class="card" id="running"></div>
+    <div id="engineBox" hidden style="margin: 8px 4px 0"><p class="note" id="engineInfo" style="margin: 0"></p>
+      <div class="row" id="engineActs" style="margin-top: 6px"></div></div>
+    <div id="imageBox" hidden>
+      <h2>Image model <small>Rampart Studio's image engine, one model loaded at a time</small></h2>
+      <div class="card" id="imageCard"></div>
+    </div>
+    <div id="enhBox" hidden>
+      <h2>Prompt enhancer <small>who writes the Images page's enhanced captions</small></h2>
+      <div class="card" id="enhCard"></div>
+    </div>
+
+    <div id="dlBox" hidden>
+      <h2>Downloads</h2>
+      <div class="card"><table><tbody id="downloads"></tbody></table></div>
+    </div>
+
+    <div class="tabs" style="margin-top: 26px" role="tablist">
+      <button type="button" id="tabRampart" class="on">Rampart models</button>
+      <button type="button" id="tabHf">Search Hugging Face</button>
+      <button type="button" id="tabLocal">On this machine</button>
+      <button type="button" id="tabMomoe" hidden>MoMoE models</button>
+    </div>
+
+    <!-- 4: MoMoE's own list (momoe models): what it runs best, downloaded into rampart's store -->
+    <div id="momoePane" hidden>
+      <p class="note" style="margin-top: 6px">The models MoMoE knows and has measured, for this machine. A download goes into rampart's
+        model store like any other; start it with the MoMoE engine. MoMoE also runs other models of these architectures
+        (their rows say "runs on MoMoE").</p>
+      <div class="row" style="margin-bottom: 10px">
+        <input type="search" id="moFilter" placeholder="Filter by name" style="flex: 1; min-width: 200px">
+        <label class="muted" style="display: inline-flex; gap: 6px; align-items: center; white-space: nowrap">
+          <input type="checkbox" id="moFits" checked> Only what fits this machine</label>
+      </div>
+      <div class="list" id="moCatalog">Loading MoMoE's list…</div>
+    </div>
+
+    <!-- 1: rampart's model store (~/.rampart/models) and its catalog -->
+    <div id="rampartPane">
+      <h2 style="margin-top: 6px">Downloaded <small id="storeDir"></small></h2>
+      <div class="card">
+        <table>
+          <thead><tr><th>Model</th><th>Quant</th><th class="num">Size</th><th class="hide-narrow">With it</th><th></th></tr></thead>
+          <tbody id="storeModels"></tbody>
+        </table>
+      </div>
+      <h2>Rampart's catalog</h2>
+      <div class="row" style="margin-bottom: 10px">
+        <input type="search" id="catFilter" placeholder="Filter by name" style="flex: 1; min-width: 200px">
+        <label class="muted" style="display: inline-flex; gap: 6px; align-items: center; white-space: nowrap">
+          <input type="checkbox" id="catFits" checked> Only those that fit this machine</label>
+        <span class="muted" id="catInfo"></span>
+      </div>
+      <div class="list" id="catalog"></div>
+      <div class="row pager" id="catPager" hidden></div>
+    </div>
+
+    <!-- 2: Hugging Face -->
+    <div id="hfPane" hidden>
+      <form class="row" id="hfForm" style="margin-bottom: 10px">
+        <input type="search" id="hfQuery" placeholder="Search GGUF models, or paste org/repo" style="flex: 1; min-width: 200px">
+        <button type="submit">Search</button>
+      </form>
+      <p class="note" style="margin: 0 0 10px">Downloads go to rampart's model store and are listed under Rampart models.</p>
+      <div class="list" id="hfResults"></div>
+    </div>
+
+    <!-- 3: models elsewhere on this machine -->
+    <div id="localPane" hidden>
+      <div class="card">
+        <form class="row" id="scanForm">
+          <input type="text" id="scanPath" placeholder="/folder/with/models" style="flex: 1; min-width: 240px">
+          <button type="submit" class="primary" id="scanBtn">Scan folder for models</button>
+        </form>
+        <p class="note">Looks through the folder and its subfolders, and adds every complete, usable GGUF model it finds
+          (all the parts of a split model), with a vision encoder and a draft from beside it. The files stay where they are.</p>
+        <p class="note" id="scanResult" hidden></p>
+        <div class="row" id="scanDirs" style="margin-top: 8px"></div>
+      </div>
+      <div class="card" style="margin-top: 12px">
+        <table>
+          <thead><tr><th>Model</th><th>Quant</th><th class="num">Size</th><th class="hide-narrow">With it</th><th></th></tr></thead>
+          <tbody id="localModels"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<dialog id="startDlg">
+  <form method="dialog" id="startForm" novalidate>
+    <strong id="startTitle"></strong>
+    <div class="field"><span>Name in the chat</span><input type="text" id="sName" maxlength="80"></div>
+    <div class="field" id="gpuField" hidden><span>GPU</span><select id="sGpu"></select></div>
+    <div class="field" id="engineField" hidden><span>Engine</span>
+      <select id="sEngine"><option value="llama">llama.cpp (rampart's llama-server): the default, any GGUF model</option>
+        <option value="momoe">MoMoE: large mixture-of-experts models on one card plus system RAM</option></select>
+      <span class="muted" id="engineNote"></span></div>
+    <div class="field llamaOnly"><span>Context size (tokens): more takes more memory</span>
+      <div class="row">
+        <select id="sCtx" style="flex: 1">
+          <option value="8192">8k</option><option value="16384">16k</option><option value="32768">32k</option>
+          <option value="65536">64k</option><option value="131072">128k</option><option value="262144">256k</option>
+          <option value="524288">512k</option><option value="1048576">1M</option>
+          <option value="0">The model's maximum</option><option value="custom">Other…</option>
+        </select>
+        <input type="number" id="sCtxCustom" min="512" step="any" placeholder="tokens" style="flex: 1" hidden>
+      </div><span class="muted" id="ctxNote"></span></div>
+    <div class="field llamaOnly"><span>Chats answered at once (each gets the full context)</span>
+      <select id="sPar"><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
+    <div class="field"><span>Vision encoder (projector)</span><select id="sMmproj"></select>
+      <span class="muted" id="mmNote"></span></div>
+    <div class="field"><span>Speculative decoding draft</span><select id="sDraft"></select>
+      <span class="muted" id="draftNote"></span></div>
+    <fieldset id="momoeBox" hidden style="border: 1px solid var(--line); border-radius: var(--radius); margin: 12px 0; padding: 4px 12px 8px">
+      <legend class="muted" style="padding: 0 6px">MoMoE <span id="moVersion"></span></legend>
+      <p class="note" id="moInfo">Asking MoMoE about this model…</p>
+      <div id="moOpts"></div>
+      <details id="moNa" hidden><summary class="muted">Options that do not apply to this model</summary><div class="note" id="moNaList"></div></details>
+      <p class="note" id="moNote">The first start prepares the model for MoMoE (once; for some models it takes minutes), then starts it.
+        Later starts take seconds. MoMoE keeps what it prepares in its own folder: the model's files are not changed.</p>
+    </fieldset>
+    <fieldset id="memBox" class="llamaOnly" style="border: 1px solid var(--line); border-radius: var(--radius); margin: 12px 0; padding: 4px 12px 8px">
+      <legend class="muted" style="padding: 0 6px">Memory</legend>
+      <div class="field" id="nglField"><span>Layers on the GPU</span>
+        <div class="row"><select id="sNgl" style="flex: 1">
+          <option value="all">All of them</option><option value="auto">Automatic: as many as fit, the rest on the CPU</option>
+          <option value="custom">A number…</option></select>
+          <input type="number" id="sNglN" min="0" step="1" style="width: 90px" hidden><span class="muted" id="nglOf"></span></div></div>
+      <div class="field" id="moeField"><span>Expert weights in system RAM (this is a mixture-of-experts model)</span>
+        <div class="row"><select id="sMoe" style="flex: 1">
+          <option value="none">None: all on the GPU</option><option value="all">All of them (attention stays on the GPU)</option>
+          <option value="custom">Those of the first N layers…</option></select>
+          <input type="number" id="sMoeN" min="1" step="1" style="width: 90px" hidden></div></div>
+      <div class="field"><span>KV cache</span>
+        <select id="sKv"><option value="f16">f16: full precision</option><option value="q8_0">q8_0: half the memory, nearly the same</option>
+          <option value="q4_0">q4_0: a quarter of the memory, some loss</option></select></div>
+      <p class="note" id="memEstimate" style="margin-top: 4px"></p>
+      <label class="note" id="unloadImgRow" hidden style="display: flex; gap: 6px; align-items: center">
+        <input type="checkbox" id="sUnloadImg"> <span id="unloadImgText">Unload the image model first</span></label>
+    </fieldset>
+    <div class="field llamaOnly"><span>Extra llama-server options</span><input type="text" id="sExtra" placeholder="e.g. --temp 0.7"></div>
+    <p class="note llamaOnly">--host, --port and --api-key here replace Rampart Studio's own (127.0.0.1, port LLM_PORT, no key), and Rampart Studio connects to it there. With --host 0.0.0.0 it can be reached from other machines: add --api-key too.</p>
+    <p class="error" id="startErr" hidden></p>
+    <div class="row"><span class="grow"></span><button type="button" id="startCancel">Cancel</button>
+      <button type="submit" class="primary" id="startGo">Start</button></div>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  "use strict";
+  var API = "/apps/models/", me = null, st = null, timer = null, startFile = null, startMax = 0, startItem = null;
+  var CATALOG_PAGE = 10, catPage = 0;
+  /* MoMoE: which installed models it runs ({file: {runs, ...}}), the last answer about the dialog's
+     model (momoe.json), and the options chosen in the dialog ({flag: value}) */
+  var moRuns = null, moRunsFor = "", moInfo = null, moVals = {}, moReq = 0;
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function button(label, cls, fn) { var b = el("button", cls, label); b.type = "button"; b.addEventListener("click", fn); return b; }
+  function answer(r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+      return j;
+    });
+  }
+  function get(path) { return fetch(API + path, { credentials: "same-origin" }).then(answer); }
+  function post(path, body) {
+    return fetch(API + path, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": me ? me.csrf : "" },
+      body: JSON.stringify(body || {}) }).then(answer);
+  }
+  function gb(bytes) { return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(bytes / 1e6)) + " MB"; }
+  function shortName(f) { return String(f || "").split("/").pop(); }
+  function hfLink(repo, cls) {
+    var a = el("a", cls, repo);
+    a.href = "https://huggingface.co/" + repo.split("/").map(encodeURIComponent).join("/");
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.title = "Open " + repo + " on Hugging Face";
+    return a;
+  }
+  function fail(e) { alert(e.message || e); }
+
+  /* ---------- memory: what a model needs, and what there is ----------
+     The weights (the file), the KV cache (from the model's header: its layers, KV heads and
+     their sizes; hybrid models attend on every Nth layer only, sliding-window layers keep only
+     the window, MLA keeps one compressed entry), the projector and draft, and some buffers;
+     against the memory left: unified (the GPU uses the system's memory) less a share for the
+     system and the image engine; discrete: the card's, and system RAM for what goes to the CPU. */
+  var GiB = 1073741824, KV_BYTES = { f16: 2, q8_0: 1.0625, q4_0: 0.5625 }, BUFFERS = 1.25 * GiB, LIST_CTX = 32768;
+  function g1(b) { return (b / 1e9).toFixed(1); }      /* GB, as the file sizes are shown */
+
+  /* the GPUs (nvidia-smi numbers) a setting names: "" -> null (every GPU the process sees) */
+  function gpuList(g) { return g ? String(g).split(",").map(Number) : null; }
+  /* what is free for the chat model: on the GPU(s) gpuSel (default: the start dialog's choice while it
+     is open, else the chat model's), as if the image engine had unloaded its model (freeEngine) */
+  function budget(freeEngine, gpuSel) {
+    var m = st && st.memory;
+    if (!m) return null;
+    if (gpuSel === undefined) gpuSel = $("startDlg").open ? dialogGpu() : (st.gpus ? st.gpus.chat : "");
+    if (freeEngine) {             /* as if the image engine had unloaded its model */
+      m = JSON.parse(JSON.stringify(m));
+      m.engine = { gpu: 0, ram: Math.min(m.engine.ram, 1.5 * GiB) };
+    }
+    var gpuTotal = m.gpu.reduce(function (a, d) { return a + d.total; }, 0), mac = /^MTL/.test((m.gpu[0] || {}).id || "");
+    if (m.kind === "unified") {
+      /* Mac: Metal's working set (gpuTotal) limits each process; what they share is the RAM, less
+         a share for macOS */
+      var engine = (mac ? m.engine.ram : m.engine.gpu + m.engine.ram) +
+                   (m.pup ? (mac ? m.pup.ram : m.pup.gpu + m.pup.ram) : 0);     /* the prompt enhancer too */
+      var reserve = mac ? Math.max(8 * GiB, m.ram.total * 0.1) : m.reserve;
+      var base = m.ram.total - reserve;
+      var free = base - engine;
+      if (mac) free = Math.min(free, gpuTotal);       /* one process's GPU work: Metal's working set */
+      return { kind: "unified", gpu: free, ram: 0, base: base, engine: engine, mac: mac, reserve: reserve, perProcess: mac ? gpuTotal : 0 };
+    }
+    var keep = Math.max(8 * GiB, m.ram.total * 0.1);
+    if (m.kind === "discrete") {
+      /* the chosen GPU(s): their memory, less what the image model, the prompt enhancer and other
+         programs use there (the chat model's own is what a new one replaces) */
+      var sel = gpuList(gpuSel), devs = m.gpu.filter(function (d) { return !sel || sel.indexOf(d.index) >= 0; });
+      if (!devs.length) devs = m.gpu;
+      var tot = 0, used = 0, img = 0, known = devs.every(function (d) { return d.parts; });
+      devs.forEach(function (d) {
+        tot += d.total;
+        if (!d.parts) return;
+        img += d.parts.image;
+        used += (freeEngine ? 0 : d.parts.image) + d.parts.pup + (d.other || 0);
+      });
+      if (!known) { used = freeEngine ? 0 : m.engine.gpu; img = m.engine.gpu; }
+      return { kind: "discrete", gpu: tot - used - 0.5 * GiB, ram: m.ram.total - keep - m.engine.ram - (m.pup ? m.pup.ram : 0),
+               gpuTotal: tot, engine: img, devs: devs };
+    }
+    return { kind: "cpu", gpu: 0, ram: m.ram.total - keep - m.engine.ram };
+  }
+
+  function kvBytes(meta, ctx, slots, type) {
+    if (!meta || !meta.layers || !meta.keyLen) return null;
+    var e = KV_BYTES[type || "f16"], total = 0;
+    for (var i = 0; i < meta.layers; i++) {
+      if (meta.interval && (i + 1) % meta.interval) continue;
+      var h = Array.isArray(meta.kvHeads) ? meta.kvHeads[i] : meta.kvHeads;
+      if (!h) continue;
+      if (meta.mla) { total += ctx * meta.keyLen * e; continue; }
+      var swa = meta.swa && meta.swa.pattern && meta.swa.pattern[i];
+      var t = swa ? Math.min(ctx, meta.swa.window) : ctx;
+      var kl = swa && meta.swa.keyLen ? meta.swa.keyLen : meta.keyLen, vl = swa && meta.swa.valLen ? meta.swa.valLen : meta.valLen;
+      total += t * h * (kl + vl) * e;
+    }
+    return total * (slots || 1);
+  }
+
+  /* the share of a mixture-of-experts model's weights that are its experts (rough) */
+  function expertFrac(meta) {
+    if (!meta || !meta.experts || !meta.embd || !meta.ffExp) return 0;
+    var L = meta.layers, d = meta.embd, moeL = L - (meta.dense || 0);
+    var exp = moeL * meta.experts * 3 * d * meta.ffExp;
+    var rest = moeL * 3 * d * (meta.ffShared || 0) + (meta.dense || 0) * 3 * d * (meta.ff || 0) +
+               L * d * ((meta.heads || 16) * meta.keyLen * 2 + 16 * meta.keyLen) + 2 * d * 150000;
+    return exp / (exp + rest);
+  }
+
+  /* o: {meta, weights, side, ctx, slots, ngl, cpuMoe, kv} -> {total, kv, known, gpu, ram, verdict, cls} */
+  function need(o) {
+    var b = budget(o.freeEngine);
+    if (!b) return null;
+    var ctx = o.ctx || (o.meta && o.meta.ctx) || LIST_CTX;
+    var kv = kvBytes(o.meta, ctx, o.slots || 1, o.kv), known = kv !== null;
+    if (!known) kv = 0.06 * o.weights + 0.5 * GiB;           /* header not read yet: an allowance */
+    var side = o.side || 0, total = o.weights + side + kv + BUFFERS;
+    var r = { kv: kv, known: known, total: total, side: side, weights: o.weights, budget: b, gpu: total, ram: 0 };
+    function verdict(v, cls) { r.verdict = v; r.cls = cls; return r; }
+    if (b.kind === "unified") return total <= b.gpu * 0.9 ? verdict("fits", "ok") : total <= b.gpu ? verdict("tight", "warn") : verdict("too big", "bad");
+    if (b.kind === "cpu") { r.gpu = 0; r.ram = total;
+      return total <= b.ram * 0.9 ? verdict("fits (on the CPU)", "ok") : total <= b.ram ? verdict("tight", "warn") : verdict("too big", "bad"); }
+    var L = (o.meta && o.meta.layers) || 0, frac = expertFrac(o.meta), cpuW = 0;
+    if (o.cpuMoe === "all") cpuW = o.weights * frac;
+    else if (+o.cpuMoe > 0 && L) cpuW = o.weights * frac * Math.min(1, o.cpuMoe / L);
+    var gpuW = o.weights - cpuW, gpuKv = kv;
+    if (o.ngl !== undefined && o.ngl !== "all" && o.ngl !== "auto" && L) {
+      var f = Math.min(1, o.ngl / (L + 1));
+      cpuW += gpuW * (1 - f); gpuW *= f; gpuKv = kv * Math.min(1, o.ngl / L);
+    }
+    r.gpu = gpuW + side + gpuKv + BUFFERS;
+    r.ram = cpuW + (kv - gpuKv);
+    if (o.ngl === "auto" && r.gpu > b.gpu) { r.ram += r.gpu - b.gpu; r.gpu = b.gpu; }
+    if (r.gpu <= b.gpu && r.ram <= b.ram)
+      return r.ram > 0.5 * GiB ? verdict("fits, partly on the CPU (slower)", "warn") : r.gpu <= b.gpu * 0.92 ? verdict("fits", "ok") : verdict("tight", "warn");
+    return verdict("too big", "bad");
+  }
+
+  /* a quant in the lists: at a 32k context, all on the GPU, else (discrete GPU) as llama-server
+     would fit it, part on the CPU */
+  function quantFit(meta, bytes, side) {
+    var r = need({ meta: meta, weights: bytes, side: side || 0, ctx: Math.min(LIST_CTX, (meta && meta.ctx) || LIST_CTX), ngl: "all" });
+    if (r && r.cls === "bad" && r.budget.kind === "discrete")
+      r = need({ meta: meta, weights: bytes, side: side || 0, ctx: Math.min(LIST_CTX, (meta && meta.ctx) || LIST_CTX), ngl: "auto" });
+    return r;
+  }
+
+  /* the projector and draft a catalog entry would bring (the ones the item preselects) */
+  function sideOf(m) {
+    var n = 0;
+    if (m.mmproj && m.mmproj.length) n += m.mmproj[m.mmproj.length - 1].bytes;
+    var k = m.draft && (m.draft.mtp ? "mtp" : Object.keys(m.draft)[0]);
+    if (k) { var q8 = m.draft[k].filter(function (d) { return d.quant === "Q8_0"; })[0] || m.draft[k][0]; n += q8.bytes; }
+    return n;
+  }
+
+  function modelFits(m) {
+    var side = sideOf(m);
+    return m.quants.some(function (x) { var r = quantFit(m.meta, x.bytes, side); return !r || r.cls !== "bad"; });
+  }
+
+  /* ---------- state ---------- */
+
+  function refresh() {
+    clearTimeout(timer);
+    return get("state.json").then(function (s) {
+      st = s;
+      showRunning(); showDevices(); showDownloads(); showInstalled(); loadMoRuns();
+      $("tabMomoe").hidden = !(s.momoe && s.momoe.available);
+      if (s.momoe && s.momoe.version !== moCatFor) { moCat = null; moCatFor = s.momoe.version; }
+      if (catalog && !catalogWithMemory) { catalogWithMemory = true; showCatalog(); }   /* once: what fits */
+      var busy = s.llm.state === "loading" || (s.image && (s.image.loading || s.image.unloading)) ||
+                 (s.momoe && s.momoe.install && s.momoe.install.running) ||
+                 (s.enhancer && s.enhancer.pup && s.enhancer.pup.state === "loading") || (s.image && s.image.error) ||
+                 s.downloads.some(function (d) { return d.state === "running" || d.state === "queued"; });
+      timer = setTimeout(refresh, busy ? 2000 : 10000);
+    }).catch(function (e) { $("running").textContent = "Could not read the state: " + e.message; timer = setTimeout(refresh, 10000); });
+  }
+
+  /* the two engines, in a few words, for this machine: llama.cpp is the default; MoMoE when it helps */
+  function showEngines() {
+    var p = $("engineInfo"), mo = st.momoe || {}, kind = st.memory && st.memory.kind, t = "";
+    var why = "MoMoE runs large mixture-of-experts models on a graphics card plus system RAM: it keeps the experts the " +
+              "model is using on the GPU and the rest in RAM.";
+    if (mo.available) {
+      t = "Engines: llama.cpp (rampart's llama-server) is the default and runs any GGUF model. " + why +
+          (kind === "discrete" ? " With a model larger than the card it is often two to four times as fast as llama.cpp; " +
+                                 "when the whole model fits on the card, the two are about as fast." :
+                                 " Here the GPU shares the system's memory, so the two are usually about as fast; MoMoE helps most " +
+                                 "on a graphics card with memory of its own.") +
+          " Choose the engine when you start a model (those MoMoE runs say \"runs on MoMoE\"); the MoMoE models tab lists " +
+          "the models it knows and has measured.";
+    } else if (mo.why) {
+      t = "Chat models run on llama.cpp (rampart's llama-server). " + why + " " + mo.why + ".";
+    } else if (kind === "discrete") {
+      t = "Chat models run on llama.cpp (rampart's llama-server). For large mixture-of-experts models on this graphics card, " +
+          "MoMoE is often two to four times as fast when the model does not fit on the card: it keeps the experts the model " +
+          "is using on the GPU and the rest in system RAM. Install it below (or with ./setup.sh --momoe); it is then offered beside llama.cpp.";
+    }
+    /* installing or updating it from here (./setup.sh --momoe does the same) */
+    var acts = $("engineActs"), ins = mo.install, kindOk = kind === "discrete" || kind === "unified";
+    acts.textContent = "";
+    if (ins && ins.running) {
+      acts.appendChild(el("span", "badge warn", (ins.action === "update" ? "updating" : "installing") + " MoMoE"));
+      acts.appendChild(el("span", "muted", "about 0.8 GB to download; the chat model is not affected unless it runs on MoMoE"));
+    } else if (!mo.installed && kindOk) {
+      acts.appendChild(button("Install MoMoE", "primary", function () {
+        if (!confirm("Download and install MoMoE (about 0.8 GB) into Rampart Studio's folder?")) return;
+        post("momoeinstall.json", { action: "install" }).then(function () { installLog.open = true; refresh(); }, fail);
+      }));
+    } else if (mo.installed) {
+      acts.appendChild(button("Update MoMoE", "", function () {
+        post("momoeinstall.json", { action: "update" }).then(function () { installLog.open = true; refresh(); }, fail);
+      }));
+      if (mo.version) acts.appendChild(el("span", "muted", "installed: " + mo.version));
+    }
+    if (ins && !ins.running && ins.finished && Date.now() - ins.finished < 3600000)
+      acts.appendChild(el("span", ins.ok ? "badge ok" : "badge bad", ins.ok ? (ins.action === "update" ? "updated" : "installed") :
+                                                                          (ins.action === "update" ? "update failed" : "install failed")));
+    if (ins && !ins.running && !ins.ok && ins.error) acts.appendChild(el("span", "error", ins.error));
+    if (ins) acts.appendChild(button(installLog.open ? "Hide log" : "Log", "", function () {
+      installLog.open = !installLog.open; installLog.atEnd = true; showEngines();
+    }));
+    p.textContent = t;
+    $("engineBox").hidden = !t && !acts.childNodes.length;
+    var old = $("engineBox").querySelector("pre.log");
+    if (old) old.remove();
+    showLogIn($("engineBox"), installLog, "momoeinstall.txt");
+  }
+  var installLog = { open: false, text: "", atEnd: true, top: 0 };
+
+  function showRunning() {
+    showEngines();
+    var box = $("running"), l = st.llm, c = l.config;
+    box.textContent = "";
+    if (!l.available) {
+      box.appendChild(el("div", "", "rampart's llama-server is not installed. Install rampart-langtools to run chat models here; " +
+        "outside model servers can still be added in the chat's settings."));
+      return;
+    }
+    var row = el("div", "row");
+    var badge = { ready: ["ok", "running"], loading: ["warn", "loading"], failed: ["bad", "failed"], stopped: ["", "stopped"] }[l.state];
+    row.appendChild(el("span", "badge " + badge[0], badge[1]));
+    row.appendChild(el("strong", "", c && l.state !== "stopped" ? c.name : "No model running"));
+    row.appendChild(el("span", "grow"));
+    if (l.state !== "stopped") {
+      row.appendChild(button("Change settings", "", function () { openStart(runningItem(), c); }));
+      row.appendChild(button("Restart", "", function () {
+        post("start.json", c.engine === "momoe" ?
+             { engine: "momoe", file: c.model, name: c.name, mmproj: c.mmproj, draft: c.draft, gpu: c.gpu || "", momoe: c.momoe || {} } :
+             { file: c.model, name: c.name, mmproj: c.mmproj, draft: c.draft, ctx: c.ctx, parallel: c.parallel,
+               ngl: c.ngl, cpuMoe: c.cpuMoe, kv: c.kv, extra: c.extra, gpu: c.gpu || "" })
+          .then(refresh, fail);
+      }));
+      row.appendChild(button("Stop", "danger", function () { post("stop.json").then(refresh, fail); }));
+    }
+    row.appendChild(button(chatLog.open ? "Hide log" : "Log", "", function () {
+      chatLog.open = !chatLog.open;
+      chatLog.atEnd = true;
+      showRunning();
+    }));
+    box.appendChild(row);
+    if (c && l.state !== "stopped" && c.engine === "momoe") {
+      var mo = c.momoe || {}, mb = ["MoMoE" + (l.momoe && l.momoe.version ? " " + l.momoe.version : ""), shortName(c.model)];
+      var mctx = (l.props && l.props.ctx) || mo["--context"];
+      if (mctx) mb.push(ctxLabel(+mctx) + " context");
+      if (c.mmproj) mb.push("vision");
+      if (c.draft && c.draft.file) mb.push(c.draft.kind + " draft"); else if (mo["--draft"] === "on") mb.push("drafting");
+      if (c.gpu) mb.push("GPU " + c.gpu);
+      Object.keys(mo).forEach(function (f) { if (f !== "--context" && f !== "--draft" && f !== "--vision") mb.push(f + " " + mo[f]); });
+      box.appendChild(el("p", "note mono", mb.join(" · ")));
+      if (l.state === "loading" && l.momoe && l.momoe.phase) box.appendChild(el("p", "note", "MoMoE: " + l.momoe.phase + "…"));
+      if (l.state === "failed" && l.momoe && l.momoe.error) box.appendChild(el("p", "error", l.momoe.error));
+      if (l.state === "ready" && c.mmproj && l.props && !l.props.vision)
+        box.appendChild(el("p", "error", "Running without images: MoMoE's vision encoder did not start (see the log)."));
+    } else if (c && l.state !== "stopped") {
+      var ri = runningItem();
+      var bits = [shortName(c.model), (c.ctx ? ctxLabel(c.ctx) : "the model's maximum") +
+                  (ri.ctxMax ? (c.ctx ? " of " + ctxLabel(ri.ctxMax) : " (" + ctxLabel(ri.ctxMax) + ")") : "") + " context", c.parallel + (c.parallel == 1 ? " chat" : " chats") + " at once"];
+      if (c.mmproj) bits.push("vision");
+      if (c.draft) bits.push(c.draft.kind + " draft");
+      if (c.kv && c.kv !== "f16") bits.push(c.kv + " KV cache");
+      if (c.ngl !== undefined && c.ngl !== "all") bits.push(c.ngl === "auto" ? "GPU layers: automatic" : c.ngl + " layers on the GPU");
+      if (c.cpuMoe && c.cpuMoe !== "none") bits.push(c.cpuMoe === "all" ? "experts in RAM" : "experts of " + c.cpuMoe + " layers in RAM");
+      if (l.props && l.props.ctx) bits.push("server reports " + l.props.ctx + " tokens");
+      if (l.port !== l.defaultPort || l.host !== "127.0.0.1")
+        bits.push("on " + (l.host.indexOf(":") >= 0 ? "[" + l.host + "]" : l.host) + ":" + l.port + (l.keyed ? " with an API key" : ""));
+      else if (l.keyed) bits.push("API key set");
+      box.appendChild(el("p", "note mono", bits.join(" · ")));
+    }
+    if (l.state === "stopped") box.appendChild(el("p", "note", "Start a model from the list below. It then appears in the chat for " +
+      "everyone, and starts again with Rampart Studio."));
+    if (l.state === "failed" && !chatLog.open) box.appendChild(el("pre", "log", l.log || ""));
+    showLog(box);
+  }
+
+  /* the log stays open (the card is redrawn on every refresh) until Hide log, and follows new
+     lines while it is scrolled to its end */
+  /* a log that stays open (the cards are redrawn on every refresh) until Hide log, and follows
+     new lines while it is scrolled to its end: the chat model's (log.txt), the image engine's */
+  var chatLog = { open: false, text: "", atEnd: true, top: 0 };
+  function showLog(box) { showLogIn(box, chatLog, "log.txt"); }
+  function showLogIn(box, lg, path) {
+    if (!lg.open) return;
+    var p = el("pre", "log", lg.text || "Loading the log…");
+    box.appendChild(p);
+    p.scrollTop = lg.atEnd ? p.scrollHeight : lg.top;
+    p.addEventListener("scroll", function () {
+      lg.atEnd = p.scrollTop + p.clientHeight >= p.scrollHeight - 4;
+      lg.top = p.scrollTop;
+    });
+    fetch(API + path, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (t) {
+      lg.text = t || "(empty)";
+      if (!p.isConnected || p.textContent === lg.text) return;
+      p.textContent = lg.text;
+      p.scrollTop = lg.atEnd ? p.scrollHeight : lg.top;
+    });
+  }
+
+  /* what a process uses of the memory the bar shows: the unified pool, or a discrete GPU's own */
+  function usage(proc, b) {
+    if (!proc) return 0;
+    if (b.kind === "unified") return b.mac ? proc.ram : proc.gpu + proc.ram;
+    if (b.kind === "discrete") return proc.gpu;
+    return proc.ram;
+  }
+
+  /* one memory bar: [[class, bytes, label]] parts of total (over: more in use than there is) */
+  function memBar(parts, total, title) {
+    var wrap = el("div", "gpubar"), bar = el("div", "membar"), leg = el("div", "row memlegend");
+    if (title) wrap.appendChild(el("div", "gpuname", title));
+    var used = 0;
+    parts.forEach(function (x) { used += x[1]; });
+    var free = total - used, over = Math.max(0, -free), scale = Math.max(total, used);
+    parts.concat([[over ? "over" : "free", over ? over : free, over ? "Over by" : "Free"]]).forEach(function (x) {
+      if (x[1] <= 0.05 * 1e9 && x[0] !== "free") return;
+      if (x[1] > 0) { var i = el("i", x[0]); i.style.width = (100 * x[1] / scale) + "%"; bar.appendChild(i); }
+      var sp = el("span"), dot = el("b", x[0] === "over" ? "" : x[0]);
+      if (x[0] === "over") dot.style.background = "var(--danger)";
+      sp.appendChild(dot); sp.appendChild(document.createTextNode(x[2] + " " + g1(Math.max(0, x[1])) + " GB")); leg.appendChild(sp);
+    });
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", (title ? title + ": " : "") + parts.concat([["", free, over ? "over by" : "free"]]).map(function (x) {
+      return x[2] + " " + g1(Math.abs(x[1])) + " GB"; }).join(", "));
+    wrap.appendChild(bar); wrap.appendChild(leg);
+    return { el: wrap, over: over };
+  }
+
+  /* the bars: on cards of their own, one per GPU (chat model, prompt enhancer, image model, other
+     programs, free); on unified memory, one for the memory models may use; and a line in words */
+  function showDevices() {
+    $("storeDir").textContent = "in " + st.modelsDir;
+    var m = st.memory, b = budget(false, ""), box = $("memBars");
+    box.textContent = "";
+    if (!m || !b) { $("memText").textContent = ""; showImage(); showEnhancer(); return; }
+    var over = 0, t;
+    if (m.kind === "discrete" && m.gpu.some(function (d) { return d.parts; })) {
+      m.gpu.forEach(function (d) {
+        var p = d.parts || { chat: 0, pup: 0, image: 0 };
+        var r = memBar([["chat", p.chat, "Chat model"], ["pup", p.pup, "Prompt enhancer"], ["image", p.image, "Image model"],
+                        ["other", d.other || 0, "Other programs"]], d.total,
+                       "GPU " + d.index + ": " + d.name + " (" + g1(d.total) + " GB)");
+        over = Math.max(over, r.over);
+        box.appendChild(r.el);
+      });
+      t = "Each card's own memory; what runs on the CPU uses system RAM (about " + g1(b.ram) + " GB free for it).";
+      /* system RAM: what each part holds (MoMoE: the experts not on the GPU; llama.cpp: the layers and
+         experts put on the CPU), other programs, and the file cache, which the system gives back when
+         memory is needed (model files read or mapped in: what a part maps is counted in the part) */
+      if (m.ram && m.ram.free !== undefined) {
+        var pr = [["chat", m.llm.ram, "Chat model"], ["pup", m.pup.ram, "Prompt enhancer"], ["image", m.engine.ram, "Image model"]];
+        var inParts = (m.llm.file || 0) + (m.pup.file || 0) + (m.engine.file || 0), held = 0;
+        pr.forEach(function (x) { held += x[1]; });
+        var cache = Math.max(0, m.ram.cached - inParts);
+        var others = Math.max(0, m.ram.total - m.ram.free - held - cache);
+        box.appendChild(memBar(pr.concat([["other", others, "Other programs"], ["cache", cache, "File cache (given back when needed)"]]),
+                               m.ram.total, "System RAM (" + g1(m.ram.total) + " GB)").el);
+        if (st.llm.engine === "momoe" && st.llm.state !== "stopped")
+          t += " MoMoE keeps the experts that are not on the GPU in system RAM; some of its engines read them through the file cache.";
+      }
+    } else {
+      var chat = usage(m.llm, b), pupU = usage(m.pup, b), image = usage(m.engine, b) ;
+      var total = b.kind === "unified" ? b.base : b.kind === "discrete" ? b.gpuTotal : b.ram + m.engine.ram;
+      var r1 = memBar([["chat", chat, "Chat model"], ["pup", pupU, "Prompt enhancer"], ["image", image, "Image model"]], total, "");
+      over = r1.over;
+      box.appendChild(r1.el);
+      var gpus = m.gpu.map(function (d) { return d.name; }).join(", ");
+      if (b.kind === "unified")
+        t = gpus + ", unified memory: " + g1(total) + " GB for models (" + g1(m.ram.total) + " GB, less " + g1(b.reserve) +
+            " for the system" + (b.perProcess ? "; one process's GPU work at most " + g1(b.perProcess) : "") + ").";
+      else if (b.kind === "discrete")
+        t = gpus + ": " + g1(total) + " GB of its own; what goes to the CPU uses system RAM (about " + g1(b.ram) + " GB free for it).";
+      else t = "No GPU: models run on the CPU, in system RAM (" + g1(total) + " GB for models).";
+    }
+    if (over) t += " More is in use than there is room for: the system is swapping or compressing memory, which slows everything.";
+    $("memText").textContent = t;
+    showImage();
+    showEnhancer();
+  }
+
+  /* the NVIDIA GPUs one can choose between ([] with one or none): [{index, label}] */
+  function gpuChoices() {
+    var m = st && st.memory;
+    if (!m || m.kind !== "discrete") return [];
+    var list = m.gpu.filter(function (d) { return d.index !== null && d.index !== undefined; });
+    return list.length > 1 ? list.map(function (d) { return { index: d.index, label: "GPU " + d.index + ": " + d.name + " (" + g1(d.total) + " GB)" }; }) : [];
+  }
+  /* fill a select with the GPUs; dflt: a first option for "" with that label (none: no "" option) */
+  function gpuSelect(sel, value, dflt) {
+    sel.textContent = "";
+    if (dflt) option(sel, "", dflt);
+    gpuChoices().forEach(function (g) { option(sel, String(g.index), g.label); });
+    sel.value = value || "";
+    if (sel.value !== (value || "")) sel.selectedIndex = 0;
+  }
+  function gpuName(g) {
+    if (!g) return "the web server's GPU";
+    var c = gpuChoices().filter(function (x) { return String(x.index) === String(g); })[0];
+    return c ? c.label : "GPU " + g;
+  }
+
+  /* the image engine's card, like the chat model's: its model, switching, unloading */
+  function showImage() {
+    var ie = st.image, box = $("imageCard"), b = budget();
+    if (box.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;   /* being chosen */
+    $("imageBox").hidden = !ie;
+    box.textContent = "";
+    if (!ie) return;
+    if (ie.error) { box.appendChild(el("div", "", ie.error)); return; }
+    var row = el("div", "row");
+    var badge = ie.unloading ? ["warn", "unloading"] : ie.loading ? ["warn", "loading"] : ie.loaded ? ["ok", "loaded"] : ["", "not loaded"];
+    row.appendChild(el("span", "badge " + badge[0], badge[1]));
+    row.appendChild(el("strong", "", ie.loading || ie.loaded || "No image model loaded"));
+    if (ie.loading && ie.loadingFor !== null) {
+      /* how long so far, counted on here between refreshes, and how long it took last time */
+      var since = Date.now() - ie.loadingFor * 1000, clock = el("span", "muted", "");
+      var tick = function () {
+        if (!clock.isConnected && clock.timer) return clearInterval(clock.timer);
+        clock.textContent = mmss((Date.now() - since) / 1000) + (ie.usually ? " (usually about " + mmss(ie.usually) + ")" : "");
+      };
+      row.appendChild(clock);        /* in the page first: a tick on a clock not in it stops it */
+      tick();
+      clock.timer = setInterval(tick, 1000);
+    }
+    row.appendChild(el("span", "grow"));
+    var busy = function (what) {
+      return !ie.busy || confirm("Images are being made: " + what + " once they are done?");
+    };
+    if (!ie.loading && !ie.unloading) {
+      (ie.models || []).forEach(function (mo) {
+        if (mo.name === ie.current) return;
+        row.appendChild(button((ie.loaded ? "Switch to " : "Load ") + mo.label, ie.loaded ? "" : "primary", function () {
+          if (busy(ie.loaded ? "switch" : "load")) post("loadimage.json", { model: mo.name }).then(refresh, fail);
+        }));
+      });
+      if (ie.loaded) row.appendChild(button("Unload", "danger", function () {
+        if (busy("unload")) post("unloadimage.json").then(refresh, fail);
+      }));
+    }
+    row.appendChild(button(imgLog.open ? "Hide log" : "Log", "", function () {
+      imgLog.open = !imgLog.open; imgLog.atEnd = true; showImage();
+    }));
+    box.appendChild(row);
+    if (gpuChoices().length) {
+      /* which GPU the engine runs on (studio.conf ENGINE_GPU): choosing another moves it there at once
+         (the engine restarts, and loads its first model there); until the state shows the move, the
+         choice is kept on the page (the card is redrawn every few seconds) */
+      var cur = st.gpus.image || "0";
+      if (imgMove && (st.gpus.image === imgMove.gpu || Date.now() - imgMove.at > 90000)) imgMove = null;
+      var grow = el("div", "row"), gs = document.createElement("select");
+      grow.appendChild(el("span", "muted", "Runs on"));
+      gpuSelect(gs, imgMove ? imgMove.gpu : cur, null);
+      grow.appendChild(gs);
+      if (imgMove) grow.appendChild(el("span", "badge warn", "moving to GPU " + imgMove.gpu));
+      gs.addEventListener("change", function () {
+        var g = gs.value;
+        if (g === cur) return;
+        if (!confirm("Restart the image engine on " + gpuName(g) + "?" + (ie.busy ? " Images being made now are interrupted." : "") +
+                     " It loads " + ((ie.models || [])[0] || {}).label + " there as it starts.")) { gs.value = cur; return; }
+        imgMove = { gpu: g, at: Date.now() };
+        post("enginegpu.json", { gpu: g }).then(function () { refresh(); }, function (e) { imgMove = null; fail(e); });
+        showImage();
+      });
+      box.appendChild(grow);
+    }
+    var note = ie.loaded ? "Uses about " + g1(usage(st.memory.engine, b)) + " GB. Unloading frees it for a chat model; " +
+                           "the next image loads it again." :
+               ie.loading || ie.unloading ? "" : "The next image loads the model it last used, or you can load one now.";
+    if (note) box.appendChild(el("p", "note", note));
+    showLogIn(box, imgLog, "imagelog.txt");
+  }
+  var imgLog = { open: false, text: "", atEnd: true, top: 0 }, imgMove = null;
+
+  /* the prompt enhancer's card: who writes the Images page's captions (studio.conf PROMPT_ENHANCER),
+     and pup's own llama-server (its GPU, state, memory, log) */
+  var enhDraft = null, pupLog = { open: false, text: "", atEnd: true, top: 0 };
+  function showEnhancer() {
+    var en = st.enhancer, box = $("enhCard");
+    $("enhBox").hidden = !en;
+    if (!en) return;
+    var pup = en.pup || {}, pc = pup.config || {};
+    if (box.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;   /* being chosen */
+    box.textContent = "";
+    var d = enhDraft || { mode: en.mode, gpu: pc.gpu || "" };
+    var row = el("div", "row"), ms = document.createElement("select");
+    option(ms, "pup", "pup: FLUX's own prompt upsampler (best captions; about 6-7 GB of GPU memory)");
+    option(ms, "chat", "The chat model Rampart Studio runs (nearly as good; no memory of its own)");
+    option(ms, "none", "None: prompts go to the image model as written");
+    ms.value = d.mode;
+    row.appendChild(ms);
+    var gs = document.createElement("select");
+    if (gpuChoices().length) {
+      gpuSelect(gs, d.gpu, "On the default GPU (" + gpuName(st.gpus.web) + ")");
+      gs.hidden = d.mode !== "pup";
+      row.appendChild(gs);
+    }
+    var changed = function () { return ms.value !== en.mode || (ms.value === "pup" && (gs.value || "") !== (pc.gpu || "")); };
+    var apply = button(d.mode === "pup" && en.mode === "pup" && !pup.running ? "Load" : "Apply", "primary", function () {
+      apply.disabled = true;
+      post("enhancer.json", { mode: ms.value, gpu: gs.value || "" }).then(function () { enhDraft = null; refresh(); },
+        function (e) { apply.disabled = false; fail(e); });
+    });
+    var sync = function () {
+      enhDraft = { mode: ms.value, gpu: gs.value || "" };
+      gs.hidden = ms.value !== "pup";
+      apply.disabled = !changed() && !(ms.value === "pup" && !pup.running);
+    };
+    ms.addEventListener("change", sync); gs.addEventListener("change", sync);
+    row.appendChild(el("span", "grow"));
+    row.appendChild(apply);
+    if (en.mode === "pup") row.appendChild(button(pupLog.open ? "Hide log" : "Log", "", function () {
+      pupLog.open = !pupLog.open; pupLog.atEnd = true; showEnhancer(); }));
+    sync();
+    box.appendChild(row);
+    /* where it stands now */
+    var s2 = el("div", "row"), note;
+    if (en.mode === "pup") {
+      var state = { ready: ["ok", "loaded"], loading: ["warn", "loading"], failed: ["bad", "failed"], stopped: ["", "not loaded"] }[pup.state] || ["", pup.state];
+      s2.appendChild(el("span", "badge " + state[0], state[1]));
+      s2.appendChild(el("span", "", "pup" + (pup.running ? " on " + gpuName(pc.gpu || st.gpus.web) : "") +
+        (pup.running && st.memory && st.memory.pup ? ", about " + g1(usage(st.memory.pup, budget(false, ""))) + " GB" : "")));
+      note = pup.state === "ready" ? "Writes the captions when Enhance prompt is on; batches several users' captions together." :
+             pup.state === "failed" ? "It did not start: see the log." : pup.state === "loading" ? "" :
+             "Not loaded: Enhance prompt is off on the Images page until it is (Load).";
+    } else if (en.mode === "chat") {
+      s2.appendChild(el("span", "badge " + (en.status.ready ? "ok" : ""), en.status.ready ? "ready" : "unavailable"));
+      s2.appendChild(el("span", "", en.status.ready ? "The chat model above writes the captions." : en.status.why));
+      note = "With pup's instructions and examples; a preview's four captions are written one after another.";
+    } else {
+      s2.appendChild(el("span", "badge", "off"));
+      note = "Enhance prompt is off on the Images page.";
+    }
+    box.appendChild(s2);
+    /* the advice setup.sh gives, for pup's GPU */
+    var tb = budget(false, ms.value === "pup" ? (gs.value || st.gpus.web) : st.gpus.chat), gb = tb ? (tb.kind === "unified" ? tb.base : tb.gpuTotal) : 0;
+    if (gb && gb < 24e9 && ms.value === "pup")
+      note = (note ? note + " " : "") + "With " + g1(gb) + " GB here, the chat model is recommended instead: pup, the image engine and a chat model do not fit together.";
+    if (note) box.appendChild(el("p", "note", note));
+    if (en.mode === "pup") showLogIn(box, pupLog, "puplog.txt");
+  }
+  function mmss(sec) { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ":" + ("0" + sec % 60).slice(-2); }
+
+  function showDownloads() {
+    var tb = $("downloads"), list = st.downloads;
+    $("dlBox").hidden = !list.length;
+    tb.textContent = "";
+    list.forEach(function (d) {
+      var tr = el("tr"), td = el("td");
+      td.appendChild(el("div", "", d.name + (d.quant ? " · " + d.quant : "")));
+      var info = el("div", "row");
+      if (d.state === "running") {
+        var bar = el("div", "bar"), i = el("i");
+        i.style.width = d.total ? Math.round(100 * d.got / d.total) + "%" : "0";
+        bar.appendChild(i);
+        info.appendChild(bar);
+        info.appendChild(el("span", "muted", (d.step && d.step !== "model" ? d.step + ": " : "") + (d.file || "") +
+          (d.total ? "  " + gb(d.got) + " of " + gb(d.total) : "") + (d.mbps ? "  " + d.mbps.toFixed(1) + " MB/s" : "")));
+      } else {
+        var msg = { queued: "starting…", done: "done", error: "failed: " + (d.error || ""), cancelled: "cancelled (it resumes if started again)" }[d.state];
+        info.appendChild(el("span", d.state === "error" ? "error" : "muted", msg));
+      }
+      td.appendChild(info);
+      tr.appendChild(td);
+      var act = el("td");
+      act.style.textAlign = "right";
+      if (d.state === "running" || d.state === "queued")
+        act.appendChild(button("Cancel", "", function () { post("cancel.json", { id: d.id }).then(refresh, fail); }));
+      else act.appendChild(button("Clear", "", function () { post("clear.json", { id: d.id }).then(refresh, fail); }));
+      tr.appendChild(act);
+      tb.appendChild(tr);
+    });
+  }
+
+  function showInstalled() {
+    var all = st.installed.models;
+    modelRows($("storeModels"), all.filter(function (m) { return !m.added; }),
+              "Nothing downloaded yet: get a model from the catalog below, or search Hugging Face.");
+    modelRows($("localModels"), all.filter(function (m) { return m.added; }),
+              "None yet: scan a folder for models.");
+    var box = $("scanDirs");
+    box.textContent = "";
+    (st.scanDirs || []).forEach(function (d) {
+      var chip = el("span", "badge");
+      chip.appendChild(document.createTextNode(d + "  "));
+      var re = el("a", "", "rescan"); re.href = "#";
+      re.addEventListener("click", function (ev) { ev.preventDefault(); doScan(d); });
+      chip.appendChild(re);
+      chip.appendChild(document.createTextNode(" · "));
+      var fg = el("a", "", "forget"); fg.href = "#";
+      fg.addEventListener("click", function (ev) { ev.preventDefault(); post("forgetdir.json", { path: d }).then(refresh, fail); });
+      chip.appendChild(fg);
+      box.appendChild(chip);
+    });
+  }
+
+  function modelRows(tb, list, empty) {
+    var running = st.llm.state !== "stopped" && st.llm.config ? st.llm.config.model : null;
+    tb.textContent = "";
+    if (!list.length) {
+      var tr0 = el("tr"), td0 = el("td", "muted", empty);
+      td0.colSpan = 5; tr0.appendChild(td0); tb.appendChild(tr0);
+      return;
+    }
+    list.forEach(function (m) {
+      var tr = el("tr");
+      var n = el("td");
+      n.appendChild(el("div", "", m.name));
+      n.appendChild(el("div", "muted mono", m.added ? m.file : shortName(m.file) + (m.parts > 1 ? " (+" + (m.parts - 1) + " parts)" : "")));
+      tr.appendChild(n);
+      tr.appendChild(el("td", "", m.quant || ""));
+      tr.appendChild(el("td", "num", gb(m.bytes)));
+      var w = [];
+      if (m.mmproj) w.push("vision");
+      if (m.draft) w.push(m.draft.kind + " draft");
+      if (moRuns && moRuns[m.file] && moRuns[m.file].runs) w.push("runs on MoMoE");
+      tr.appendChild(el("td", "hide-narrow muted", w.join(", ")));
+      var act = el("td");
+      act.style.textAlign = "right"; act.style.whiteSpace = "nowrap";
+      if (!m.complete) act.appendChild(el("span", "badge warn", "incomplete"));
+      else if (m.file === running) {
+        act.appendChild(el("span", "badge ok", "running"));
+        act.appendChild(document.createTextNode(" "));
+        act.appendChild(button("Change", "", function () { openStart(m, st.llm.config); }));
+      }
+      else act.appendChild(button("Start", "primary", function () { openStart(m); }));
+      act.appendChild(document.createTextNode(" "));
+      act.appendChild(button(m.added ? "Forget" : "Delete", "danger", function () {
+        if (!confirm(m.added ? "Forget " + m.name + "? Rampart Studio stops listing it; its files are not touched (a rescan adds it again)."
+                             : "Delete " + m.name + "'s files from rampart's model store (" + gb(m.bytes) + ")?" +
+                               (m.mmproj || m.draft ? " Its vision encoder and draft go too, unless another model uses them." : "") +
+                               " This cannot be undone.")) return;
+        post("delete.json", { file: m.file }).then(refresh, fail);
+      }));
+      tr.appendChild(act);
+      tb.appendChild(tr);
+    });
+  }
+
+  /* ---------- starting a model ---------- */
+
+  function option(sel, value, label) { sel.appendChild(new Option(label, value)); }
+
+  /* the installed entry of the model that runs (or one made from its settings) */
+  function runningItem() {
+    var c = st.llm.config;
+    return st.installed.models.filter(function (x) { return x.file === c.model; })[0] ||
+           { file: c.model, name: c.name, mmproj: c.mmproj, draft: c.draft };
+  }
+
+  function ctxLabel(n) { return n >= 1048576 ? (n / 1048576) + "M" : Math.round(n / 1024) + "k"; }
+
+  /* only the sizes up to the model's own (when known), and say what that is */
+  function ctxChoices(max) {
+    var sel = $("sCtx");
+    Array.prototype.forEach.call(sel.options, function (o) {
+      var n = +o.value;
+      if (o.value === "0") o.textContent = "The model's maximum" + (max ? " (" + ctxLabel(max) + ")" : "");
+      else if (o.value !== "custom") o.hidden = o.disabled = !!max && n > max;
+    });
+    $("sCtxCustom").max = max || "";
+    $("ctxNote").textContent = max ? "This model was made for up to " + max.toLocaleString() + " tokens." : "";
+  }
+
+  function setCtx(v) {
+    var sel = $("sCtx"), custom = $("sCtxCustom");
+    sel.value = String(v);
+    if (sel.value !== String(v)) { sel.value = "custom"; custom.value = v; }
+    custom.hidden = sel.value !== "custom";
+  }
+  $("sCtx").addEventListener("change", function () {
+    $("sCtxCustom").hidden = $("sCtx").value !== "custom";
+    if (!$("sCtxCustom").hidden) $("sCtxCustom").focus();
+  });
+
+  /* the start dialog for model m: with cfg (the settings it runs with now), to change them */
+  function openStart(m, cfg) {
+    startFile = m.file;
+    var change = !!cfg;
+    $("startTitle").textContent = (change ? "Change settings: " : "Start ") + m.name;
+    $("startGo").textContent = change ? "Restart with these" : "Start";
+    $("sName").value = change ? cfg.name : m.name;
+    var c = cfg || st.llm.config;
+    $("gpuField").hidden = !gpuChoices().length;
+    gpuSelect($("sGpu"), c && c.gpu ? String(c.gpu) : "", "Default: " + gpuName(st.gpus.web));
+    startMax = m.ctxMax || 0;
+    ctxChoices(startMax);
+    var want = c && c.ctx !== undefined && c.ctx !== null ? c.ctx : 32768;
+    if (startMax && want > startMax) want = startMax >= 32768 ? 32768 : 0;
+    setCtx(want);
+    $("sPar").value = c && c.parallel ? String(c.parallel) : "1";
+    /* a projector and a draft are made for one model: only this model's own (downloaded with it, or
+       found beside it by a scan), and, when changing, what it runs with now */
+    var mm = $("sMmproj"); mm.textContent = "";
+    option(mm, "", "None");
+    if (m.mmproj) option(mm, m.mmproj, shortName(m.mmproj) + " (this model's)");
+    if (change && cfg.mmproj && cfg.mmproj !== m.mmproj) option(mm, cfg.mmproj, shortName(cfg.mmproj) + " (in use now)");
+    mm.value = change ? (cfg.mmproj || "") : (m.mmproj || "");
+    $("mmNote").textContent = m.mmproj || (change && cfg.mmproj) ? "" :
+      "None known for this model: it runs on text only. (A vision encoder comes with the download, when the model has one.)";
+    var dr = $("sDraft"); dr.textContent = "";
+    option(dr, "", "None");
+    function dkey(d) { return JSON.stringify({ file: d.file, kind: d.kind }); }
+    if (m.draft) option(dr, dkey(m.draft), shortName(m.draft.file) + " (" + m.draft.kind + ", this model's)");
+    if (change && cfg.draft && (!m.draft || cfg.draft.file !== m.draft.file))
+      option(dr, dkey(cfg.draft), shortName(cfg.draft.file) + " (" + cfg.draft.kind + ", in use now)");
+    var d0 = change ? cfg.draft : m.draft;
+    dr.value = d0 ? dkey(d0) : "";
+    $("sExtra").value = change ? (cfg.extra || "") : "";
+    /* memory: on unified memory, moving weights to the CPU saves nothing, so those are not offered */
+    startItem = m;
+    $("sUnloadImg").checked = false;
+    delete $("unloadImgRow").dataset.touched;
+    var b = budget(), meta = m.meta || {}, discrete = b && b.kind === "discrete";
+    $("nglField").hidden = !discrete;
+    $("moeField").hidden = !discrete || !meta.experts;
+    $("nglOf").textContent = meta.layers ? "of " + (meta.layers + 1) : "";
+    var ngl = change && cfg.ngl !== undefined ? cfg.ngl : (discrete ? "auto" : "all");
+    if (ngl === "all" || ngl === "auto") { $("sNgl").value = ngl; $("sNglN").value = ""; }
+    else { $("sNgl").value = "custom"; $("sNglN").value = ngl; }
+    var moe = change && cfg.cpuMoe ? cfg.cpuMoe : "none";
+    if (moe === "none" || moe === "all") { $("sMoe").value = moe; $("sMoeN").value = ""; }
+    else { $("sMoe").value = "custom"; $("sMoeN").value = moe; }
+    $("sKv").value = change && cfg.kv ? cfg.kv : "f16";
+    $("sNglN").hidden = $("sNgl").value !== "custom";
+    $("sMoeN").hidden = $("sMoe").value !== "custom";
+    /* the engine: MoMoE when it is installed and runs this model (chosen by itself when the model is
+       larger than the GPU, where MoMoE is much faster), else llama-server */
+    var mr = moRuns && moRuns[m.file], hasMo = !!(st.momoe && st.momoe.available), moWhy = st.momoe && st.momoe.why;
+    $("engineField").hidden = !hasMo && !moWhy;
+    moVals = change && cfg.engine === "momoe" && cfg.momoe ? JSON.parse(JSON.stringify(cfg.momoe)) : {};
+    var big = discrete && m.bytes > gpuTotal(dialogGpu()) * 0.9;
+    $("sEngine").value = change ? (cfg.engine === "momoe" ? "momoe" : "llama") : (hasMo && mr && mr.runs && big ? "momoe" : "llama");
+    $("engineNote").textContent = !hasMo ? (moWhy ? moWhy + "." : "") : !mr ? "" : !mr.runs ? "MoMoE does not run this model (" + (mr.why_not || "?") + ")." :
+      big ? "This model is larger than the GPU: MoMoE keeps the experts in use on it and the rest in RAM, usually much faster than llama.cpp here." :
+            "MoMoE runs this model; with it all on the GPU, the two are about as fast.";
+    $("sEngine").querySelector("option[value=momoe]").disabled = !hasMo || !!(mr && !mr.runs);
+    applyEngine();
+    estimate();
+    $("startErr").hidden = true;
+    $("startDlg").showModal();
+  }
+
+  /* ---------- MoMoE in the start dialog ---------- */
+
+  function gpuTotal(g) {
+    var m = st && st.memory, i = String(g || "").split(",")[0];
+    if (!m || !m.gpu) return 0;
+    var d = m.gpu.filter(function (x) { return String(x.index) === i; })[0] || m.gpu[0];
+    return d ? d.total : 0;
+  }
+
+  /* which installed models MoMoE runs: asked once, and again when the list changes */
+  function loadMoRuns() {
+    if (!st.momoe || !st.momoe.available) return;
+    var key = (st.momoe.version || "") + "#" + st.installed.models.map(function (m) { return m.file + (m.complete ? "" : "?"); }).join("|");
+    if (key === moRunsFor) return;
+    moRunsFor = key;
+    get("momoerun.json").then(function (r) { moRuns = r.models || {}; showInstalled(); }, function () { moRunsFor = ""; });
+  }
+
+  function momoeOn() { return !$("engineField").hidden && $("sEngine").value === "momoe"; }
+
+  function applyEngine() {
+    var on = momoeOn();
+    Array.prototype.forEach.call(document.querySelectorAll("#startForm .llamaOnly"), function (x) { x.hidden = on; });
+    $("momoeBox").hidden = !on;
+    $("draftNote").textContent = "";
+    if (on) loadMomoe(); else $("startGo").disabled = false;
+  }
+  $("sEngine").addEventListener("change", applyEngine);
+  ["sGpu", "sMmproj", "sDraft"].forEach(function (id) {
+    $(id).addEventListener("change", function () { if (momoeOn()) loadMomoe(); });
+  });
+
+  function draftFile() { return $("sDraft").value ? JSON.parse($("sDraft").value).file : ""; }
+
+  /* ask MoMoE about the model with the dialog's GPU, projector and draft */
+  function loadMomoe() {
+    var my = ++moReq;
+    $("moInfo").className = "note"; $("moInfo").textContent = "Asking MoMoE about this model…";
+    $("moOpts").textContent = ""; $("moNa").hidden = true;
+    $("startGo").disabled = true;
+    var q = "momoe.json?file=" + encodeURIComponent(startFile) + "&gpu=" + encodeURIComponent(dialogGpu()) +
+            "&mmproj=" + encodeURIComponent($("sMmproj").value) + "&draft=" + encodeURIComponent(draftFile());
+    get(q).then(function (r) { if (my === moReq) { moInfo = r; renderMomoe(); } },
+                function (e) { if (my === moReq) { $("moInfo").className = "error"; $("moInfo").textContent = "MoMoE: " + e.message; } });
+  }
+
+  /* an option's value now: chosen, else its recommended choice, else its default */
+  function moValue(o) {
+    if (o.flag === "--draft" && draftFile()) return "on";
+    if (moVals[o.flag] !== undefined) return moVals[o.flag];
+    var rec = (o.choices || []).filter(function (c) { return c.recommended; })[0];
+    if (o.flag === "--vision") {                 /* with a projector chosen: images on (a choice other than no) */
+      var on = (o.choices || []).filter(function (c) { return c.value !== "no" && c.value !== "none"; });
+      return $("sMmproj").value ? (on[0] ? on[0].value : "yes") : "no";
+    }
+    return rec ? rec.value : o.default;
+  }
+  function moOptions() { return (moInfo && moInfo.options && moInfo.options.options) || []; }
+  function moByFlag(f) { return moOptions().filter(function (o) { return o.flag === f; })[0]; }
+
+  /* shown in the dialog: applies here, its condition met, and not one Studio sets itself */
+  var MO_HIDE = { "--cuda": 1 };
+  function moShown(o) {
+    if (o.applies === false || MO_HIDE[o.flag]) return false;
+    if (o.flag === "--vision" && !$("sMmproj").value) return false;
+    if (o.flag === "--draft" && draftFile()) return false;
+    var c = o.applies_if;
+    if (!c) return true;
+    for (var f in c) {
+      if (f === "--gpus") { if (String(dialogGpu()).indexOf(",") < 0) return false; continue; }
+      var dep = moByFlag(f), cur = dep ? String(moValue(dep)) : "";
+      if (Array.isArray(c[f]) && c[f].map(String).indexOf(cur) < 0) return false;
+    }
+    return true;
+  }
+
+  function renderMomoe() {
+    var r = moInfo, ins = r.inspect || {}, info = $("moInfo"), box = $("moOpts"), errs = [], notes = [];
+    $("moVersion").textContent = r.version || "";
+    box.textContent = "";
+    info.className = "note";
+    if (!r.available) { info.textContent = "MoMoE is not installed here."; return; }
+    if (!ins.ok) { info.className = "error"; info.textContent = "MoMoE could not read this model: " + (ins.error || "no answer"); return; }
+    if (!ins.runs) { info.className = "error"; info.textContent = "MoMoE does not run this model: " + ins.why_not; return; }
+    var bits = [(ins.name || "This model") + (ins.listed ? ": " + ins.listed.family + " " + ins.listed.size + " from MoMoE's list (its own measured settings)" :
+                                                         " (set up as MoMoE's " + (ins.family || "closest") + " family)"),
+                "engine: " + ins.engine];
+    if (ins.ram_gb) bits.push("about " + ins.ram_gb + " GB of system RAM");
+    if (ins.prepared_gb) bits.push("prepares about " + ins.prepared_gb + " GB once" + (ins.prepared_note ? " (" + ins.prepared_note + ")" : ""));
+    info.textContent = bits.join(" · ") + ".";
+    var mm = ins.images && ins.images.mmproj, dr = ins.drafting && ins.drafting.draft;
+    if ($("sMmproj").value) {
+      if (ins.images && ins.images.possible === false) errs.push("MoMoE runs this model on text only: choose no vision encoder.");
+      else if (mm && mm.ok === false) errs.push("Vision encoder: " + mm.why);
+      else if (mm && mm.same_model === false) notes.push(mm.note || "This vision encoder was made for " + mm.made_for + ".");
+    }
+    if (draftFile()) {
+      if (dr && dr.ok === false) errs.push("Draft: " + dr.why);
+      else $("draftNote").textContent = "MoMoE drafts with this file.";
+    } else $("draftNote").textContent = "";
+    var oo = r.options;
+    if (oo && oo.ok === false) errs.push("MoMoE's options: " + (oo.error || "no answer"));
+    errs.forEach(function (t) { box.appendChild(el("p", "error", t)); });
+    notes.forEach(function (t) { box.appendChild(el("p", "note", t)); });
+    var na = [];
+    moOptions().forEach(function (o) {
+      if (o.applies === false) { if (!MO_HIDE[o.flag]) na.push((o.label || o.flag) + " (" + o.flag + "): " + (o.why || "not for this model")); return; }
+      if (!moShown(o)) return;
+      box.appendChild(moControl(o));
+    });
+    if (oo && oo.estimate && (oo.estimate.ram_gb || oo.estimate.vram_gb))
+      box.appendChild(el("p", "note", "MoMoE's estimate: " + [oo.estimate.vram_gb ? oo.estimate.vram_gb + " GB of GPU memory" : "",
+        oo.estimate.ram_gb ? oo.estimate.ram_gb + " GB of RAM" : ""].filter(Boolean).join(", ") + "."));
+    $("moNa").hidden = !na.length;
+    $("moNaList").textContent = na.join("\n");
+    $("moNaList").style.whiteSpace = "pre-line";
+    $("startGo").disabled = errs.length > 0;
+  }
+
+  /* one option's control, from MoMoE's description of it */
+  function moControl(o) {
+    var f = el("div", "field"), lab = el("span", "", (o.label || o.flag) + " ");
+    lab.appendChild(el("span", "muted mono", o.flag));
+    f.appendChild(lab);
+    if (o.help) f.title = o.help;
+    var v = moValue(o), ctl;
+    if (o.type === "choice") {
+      ctl = el("select");
+      (o.choices || []).forEach(function (c) {
+        if (o.flag === "--vision" && (c.value === "no" || c.value === "none")) return;
+        option(ctl, String(c.value), (c.label || String(c.value)) + (c.recommended ? " (recommended)" : "") +
+                                     (c.experimental ? " (experimental)" : "") + (c.note ? ": " + c.note : ""));
+      });
+      ctl.value = v === null || v === undefined ? "" : String(v);
+      if (ctl.value !== String(v) && ctl.options.length) ctl.selectedIndex = 0;
+      ctl.addEventListener("change", function () { moVals[o.flag] = ctl.value; renderMomoe(); });
+    } else if (o.type === "bool") {
+      ctl = el("input"); ctl.type = "checkbox";
+      ctl.checked = moVals[o.flag] !== undefined ? !!moVals[o.flag] : !!o.default;
+      ctl.addEventListener("change", function () { moVals[o.flag] = ctl.checked; });
+    } else {
+      ctl = el("input"); ctl.type = o.type === "int" || o.type === "float" ? "number" : "text";
+      if (o.type === "float") ctl.step = "any";
+      if (o.min !== undefined && o.min !== null) ctl.min = o.min;
+      if (o.max) ctl.max = o.max;
+      ctl.placeholder = o.default !== null && o.default !== undefined ? "default " + o.default : "default";
+      ctl.value = moVals[o.flag] !== undefined ? moVals[o.flag] : "";
+      ctl.addEventListener("input", function () { moVals[o.flag] = ctl.value; });
+    }
+    f.appendChild(ctl);
+    var help = o.note || o.help;
+    if (o.flag === "--parallel")      /* as llama-server's "Chats answered at once": say what each gets */
+      help = "Each request gets the full context (each is a session of its own)" + (help ? "; " + help : ".");
+    if (help) f.appendChild(el("span", "muted", help));
+    return f;
+  }
+
+  /* the dialog's MoMoE options, as start.json takes them: those shown, with their values */
+  function dialogMomoe() {
+    var out = {};
+    moOptions().forEach(function (o) {
+      if (!moShown(o)) return;
+      var v = moValue(o);
+      if (o.type === "bool") { if (moVals[o.flag]) out[o.flag] = true; return; }
+      if (o.type !== "choice" && moVals[o.flag] === undefined) return;     /* numbers left empty: MoMoE's default */
+      if (v !== null && v !== undefined && v !== "") out[o.flag] = v;
+    });
+    return out;
+  }
+
+  /* the image engine unloads its model; resolves once it has (it waits for images in progress) */
+  function unloadImage() {
+    $("startErr").hidden = false; $("startErr").className = "note";
+    $("startErr").textContent = "Unloading the image model…";
+    return post("unloadimage.json").then(function () {
+      return new Promise(function (resolve, reject) {
+        var tries = 0;
+        (function poll() {
+          get("state.json").then(function (s) {
+            st = s;
+            if (s.image && !s.image.loaded && !s.image.unloading) { $("startErr").hidden = true; $("startErr").className = "error"; return resolve(); }
+            if (++tries > 120) return reject(new Error("the image model did not unload within 4 minutes"));
+            setTimeout(poll, 2000);
+          }, reject);
+        })();
+      });
+    }).catch(function (e) { $("startErr").className = "error"; throw e; });
+  }
+
+  /* the dialog's settings, as start.json takes them */
+  function dialogCtx() { return $("sCtx").value === "custom" ? +$("sCtxCustom").value : +$("sCtx").value; }
+  function dialogNgl() { return $("sNgl").value === "custom" ? Math.max(0, parseInt($("sNglN").value, 10) || 0) : $("sNgl").value; }
+  function dialogMoe() { return $("sMoe").value === "custom" ? Math.max(1, parseInt($("sMoeN").value, 10) || 1) : $("sMoe").value; }
+  function dialogGpu() { return $("gpuField").hidden ? (st.gpus ? st.gpus.chat : "") : ($("sGpu").value || (st.gpus ? st.gpus.web : "")); }
+
+  /* what the dialog's settings need, against what there is */
+  function estimate() {
+    var m = startItem, box = $("memEstimate");
+    if (!m) return;
+    var b = budget(), meta = m.meta || null, ctx = dialogCtx() || (meta && meta.ctx) || 0;
+    var side = ($("sMmproj").value || $("sDraft").value) ? (m.sideBytes || 0) : 0;
+    var r = need({ meta: meta, weights: m.bytes, side: side, ctx: ctx, slots: +$("sPar").value || 1,
+                   ngl: $("nglField").hidden ? "all" : dialogNgl(), cpuMoe: $("moeField").hidden ? "none" : dialogMoe(), kv: $("sKv").value });
+    if (!r || !b) { box.textContent = ""; return; }
+    var parts = "weights " + g1(r.weights) + ", KV cache " + g1(r.kv) + (r.known ? "" : " (a guess: the model's header could not be read)") +
+                (r.side ? ", vision encoder and draft " + g1(r.side) : "") + ", buffers " + g1(BUFFERS);
+    var t;
+    if (b.kind === "unified")
+      t = "Needs about " + g1(r.total) + " GB (" + parts + "). About " + g1(b.gpu) + " GB is free for it" +
+          " (this GPU uses the system's memory, so moving layers to the CPU would save nothing).";
+    else if (b.kind === "discrete")
+      t = "GPU: about " + g1(r.gpu) + " of " + g1(b.gpu) + " GB; system RAM: about " + g1(r.ram) + " of " + g1(b.ram) + " GB (" + parts + ").";
+    else t = "Needs about " + g1(r.total) + " GB of system RAM, of " + g1(b.ram) + " (" + parts + ").";
+    box.textContent = "";
+    box.appendChild(el("span", "badge " + r.cls, r.verdict));
+    box.appendChild(document.createTextNode(" " + t));
+    /* too big beside the image model, but not without it: offer to unload it first */
+    var ie = st.image, row = $("unloadImgRow");
+    var o2 = { meta: meta, weights: m.bytes, side: side, ctx: ctx, slots: +$("sPar").value || 1, kv: $("sKv").value,
+               ngl: $("nglField").hidden ? "all" : dialogNgl(), cpuMoe: $("moeField").hidden ? "none" : dialogMoe(), freeEngine: true };
+    var r2 = ie && ie.loaded && r.cls === "bad" ? need(o2) : null;
+    row.hidden = !(ie && ie.loaded);
+    if (!row.hidden) {
+      if (r2 && r2.cls !== "bad") {
+        $("unloadImgText").textContent = "Unload the image model (" + ie.loaded + ") first: then it " +
+          (/^fits/.test(r2.verdict) ? r2.verdict : "is " + r2.verdict) +
+          ". The next image loads it again, if there is room.";
+        if (!row.dataset.touched) $("sUnloadImg").checked = true;
+      } else $("unloadImgText").textContent = "Unload the image model (" + ie.loaded + ") first";
+    }
+  }
+  $("sUnloadImg").addEventListener("change", function () { $("unloadImgRow").dataset.touched = "1"; });
+  ["sCtx", "sCtxCustom", "sPar", "sMmproj", "sDraft", "sNgl", "sNglN", "sMoe", "sMoeN", "sKv", "sGpu"].forEach(function (id) {
+    $(id).addEventListener("input", estimate);
+    $(id).addEventListener("change", estimate);
+  });
+  $("sNgl").addEventListener("change", function () { $("sNglN").hidden = $("sNgl").value !== "custom"; if (!$("sNglN").hidden) $("sNglN").focus(); estimate(); });
+  $("sMoe").addEventListener("change", function () { $("sMoeN").hidden = $("sMoe").value !== "custom"; if (!$("sMoeN").hidden) $("sMoeN").focus(); estimate(); });
+
+  $("startCancel").addEventListener("click", function () { $("startDlg").close(); });
+  $("startForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    $("startGo").disabled = true;
+    if (momoeOn()) {
+      post("start.json", { engine: "momoe", file: startFile, name: $("sName").value, mmproj: $("sMmproj").value || null,
+                           draft: $("sDraft").value ? JSON.parse($("sDraft").value) : null,
+                           gpu: $("gpuField").hidden ? "" : $("sGpu").value, momoe: dialogMomoe() })
+        .then(function () { $("startDlg").close(); refresh(); })
+        .catch(function (e) { $("startErr").textContent = e.message; $("startErr").hidden = false; })
+        .then(function () { $("startGo").disabled = false; });
+      return;
+    }
+    var ctx = dialogCtx();
+    if ($("sCtx").value === "custom" && !(ctx >= 512)) {
+      $("startErr").textContent = "Give a context size of at least 512 tokens."; $("startErr").hidden = false;
+      $("startGo").disabled = false; return;
+    }
+    if (startMax && ctx > startMax &&
+        !confirm("This model was made for up to " + startMax.toLocaleString() + " tokens; beyond that it usually " +
+                 "answers worse, and the context takes more memory. Use " + ctx.toLocaleString() + " anyway?")) {
+      $("startGo").disabled = false; return;
+    }
+    var before = !$("unloadImgRow").hidden && $("sUnloadImg").checked ? unloadImage() : Promise.resolve();
+    before.then(function () { return post("start.json", { file: startFile, name: $("sName").value, ctx: ctx, parallel: +$("sPar").value,
+                         mmproj: $("sMmproj").value || null, draft: $("sDraft").value ? JSON.parse($("sDraft").value) : null,
+                         ngl: $("nglField").hidden ? "all" : dialogNgl(), cpuMoe: $("moeField").hidden ? "none" : dialogMoe(),
+                         kv: $("sKv").value, extra: $("sExtra").value, gpu: $("gpuField").hidden ? "" : $("sGpu").value }); })
+      .then(function () { $("startDlg").close(); refresh(); })
+      .catch(function (e) { $("startErr").textContent = e.message; $("startErr").hidden = false; })
+      .then(function () { $("startGo").disabled = false; });
+  });
+
+  function doScan(path) {
+    var r = $("scanResult");
+    $("scanBtn").disabled = true;
+    r.hidden = false; r.className = "note"; r.textContent = "Scanning " + path + "…";
+    post("scan.json", { path: path }).then(function (res) {
+      var msg = res.added.length ? "Added " + res.added.length + " model" + (res.added.length == 1 ? "" : "s") + "." : "No new models.";
+      if (res.known) msg += " " + res.known + " already listed.";
+      if (res.skipped.length) msg += " Skipped " + res.skipped.length + ": " + res.skipped.map(function (x) {
+        return shortName(x.file) + " (" + x.why + ")"; }).join(", ") + ".";
+      r.textContent = msg;
+      refresh();
+    }, function (e) { r.className = "error"; r.textContent = e.message; })
+      .then(function () { $("scanBtn").disabled = false; });
+  }
+  $("scanForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if ($("scanPath").value.trim()) doScan($("scanPath").value.trim());
+  });
+
+  /* ---------- getting a model ---------- */
+
+  /* one catalog or repository entry, with its download options */
+  function modelItem(m, source) {
+    var it = el("div", "item");
+    var head = el("div", "row");
+    head.appendChild(el("span", "name", m.name));
+    if (m.repo && m.repo !== m.name) head.appendChild(hfLink(m.repo, "mono hf"));
+    head.appendChild(el("span", "grow"));
+    if (m.mmproj.length) head.appendChild(el("span", "badge", "vision"));
+    Object.keys(m.draft).forEach(function (k) { head.appendChild(el("span", "badge", k + " draft")); });
+    if (m.license) head.appendChild(el("span", "badge", m.license));
+    if (m.gated) head.appendChild(el("span", "badge warn", "gated: needs HF_TOKEN"));
+    if (m.downloads) head.appendChild(el("span", "muted", m.downloads.toLocaleString() + " downloads"));
+    var have = m.quants.filter(function (x) { return x.installed; }).map(function (x) { return x.quant; });
+    if (have.length) head.appendChild(el("span", "badge ok", "downloaded: " + have.join(", ")));
+    it.appendChild(head);
+    if (!m.quants.length) { it.appendChild(el("p", "note", "No GGUF model files here.")); return it; }
+    var opts = el("div", "opts");
+    var q = el("select");
+    var pick = null, biggest = null, side = sideOf(m);
+    m.quants.forEach(function (x) {
+      var f = quantFit(m.meta, x.bytes, side);
+      var o = new Option(x.quant + " · " + gb(x.bytes) + (x.files > 1 ? " (" + x.files + " files)" : "") +
+        (f ? " · needs " + (f.known ? "" : "about ") + g1(f.total) + " GB, " + f.verdict : "") +
+        (x.installed ? " · downloaded" : ""), x.quant);
+      q.appendChild(o);
+      var ok = !f || f.cls !== "bad";
+      if (ok) biggest = x.quant;
+      if (!pick && /Q4_K_M$|Q4_K_XL$/i.test(x.quant) && ok) pick = x.quant;
+    });
+    if (pick || biggest) q.value = pick || biggest;
+    opts.appendChild(q);
+    var withMm = null, withDraft = null;
+    if (m.mmproj.length) {
+      var l1 = el("label"); withMm = el("input"); withMm.type = "checkbox"; withMm.checked = true;
+      l1.appendChild(withMm); l1.appendChild(document.createTextNode("vision encoder (" + gb(m.mmproj[m.mmproj.length - 1].bytes) + ")"));
+      opts.appendChild(l1);
+    }
+    var kinds = Object.keys(m.draft);
+    if (kinds.length) {
+      var l2 = el("label"); withDraft = el("select");
+      option(withDraft, "", "no draft");
+      kinds.forEach(function (k) { m.draft[k].forEach(function (d) { option(withDraft, k + "|" + d.quant, k + " draft " + d.quant + " (" + gb(d.bytes) + ")"); }); });
+      var pref = kinds.indexOf("mtp") >= 0 ? "mtp" : kinds[0];
+      var q8 = m.draft[pref].filter(function (d) { return d.quant === "Q8_0"; })[0] || m.draft[pref][0];
+      withDraft.value = pref + "|" + q8.quant;
+      l2.appendChild(withDraft);
+      opts.appendChild(l2);
+    }
+    opts.appendChild(button("Download", "primary", function (ev) {
+      var b = ev.target;
+      b.disabled = true;
+      var d = withDraft && withDraft.value ? withDraft.value.split("|") : null;
+      post("download.json", { source: source, name: m.name, quant: q.value,
+                              mmproj: withMm && withMm.checked ? true : null,
+                              draft: d ? { kind: d[0], quant: d[1] } : null })
+        .then(function () { refresh(); window.scrollTo({ top: 0, behavior: "smooth" }); }, fail)
+        .then(function () { b.disabled = false; });
+    }));
+    it.appendChild(opts);
+    return it;
+  }
+
+  var catalog = null, catalogWithMemory = false;
+  function showCatalog() {
+    var box = $("catalog"), f = $("catFilter").value.trim().toLowerCase();
+    box.textContent = "";
+    var onlyFits = $("catFits").checked;
+    var list = catalog.models.filter(function (m) {
+      return (!f || m.name.indexOf(f) >= 0 || (m.repo || "").toLowerCase().indexOf(f) >= 0) && (!onlyFits || modelFits(m));
+    });
+    var pages = Math.max(1, Math.ceil(list.length / CATALOG_PAGE));
+    if (catPage >= pages) catPage = pages - 1;
+    var shown = list.slice(catPage * CATALOG_PAGE, (catPage + 1) * CATALOG_PAGE);
+    shown.forEach(function (m) { box.appendChild(modelItem(m, m.name)); });
+    if (!list.length) box.appendChild(el("p", "note", onlyFits ? "No catalog model that fits matches that." : "No catalog model matches that."));
+    pager(pages, list.length);
+    /* the KV cache needs each model's header: read those of the models shown (once each) */
+    var missing = shown.filter(function (m) { return !m.meta && !m.metaTried && m.repo && m.headerFile; });
+    if (missing.length) Promise.all(missing.map(function (m) {
+      m.metaTried = true;
+      return get("header.json?repo=" + encodeURIComponent(m.repo) + "&file=" + encodeURIComponent(m.headerFile) +
+                 "&rev=" + encodeURIComponent(m.revision || "main")).then(function (h) { m.meta = h; }, function () {});
+    })).then(showCatalog);
+  }
+
+  /* Previous, the page numbers (the first, the last and those around this one), Next */
+  function pager(pages, count) {
+    var bar = $("catPager");
+    bar.textContent = "";
+    bar.hidden = pages < 2;
+    if (pages < 2) return;
+    function go(n) {
+      return function () { catPage = n; showCatalog(); $("catFilter").scrollIntoView({ block: "start", behavior: "smooth" }); };
+    }
+    var prev = button("‹ Previous", "", go(catPage - 1)); prev.disabled = catPage === 0; bar.appendChild(prev);
+    var last = -1;
+    for (var i = 0; i < pages; i++) {
+      if (i !== 0 && i !== pages - 1 && Math.abs(i - catPage) > 2) continue;
+      if (last >= 0 && i - last > 1) bar.appendChild(el("span", "gap", "…"));
+      var b = button(String(i + 1), i === catPage ? "on" : "", go(i));
+      if (i === catPage) b.setAttribute("aria-current", "page");
+      bar.appendChild(b);
+      last = i;
+    }
+    var next = button("Next ›", "", go(catPage + 1)); next.disabled = catPage === pages - 1; bar.appendChild(next);
+    bar.appendChild(el("span", "muted", " " + count + " models"));
+  }
+  function loadCatalog() {
+    $("catalog").textContent = "Loading the catalog…";
+    get("catalog.json").then(function (c) {
+      catalog = c;
+      catalogWithMemory = !!st;
+      $("catInfo").textContent = c.models.length + " chat models, most downloaded first" +
+        (c.info && c.info.generated ? " · catalog of " + String(c.info.generated).slice(0, 10) : "");
+      showCatalog();
+    }, function (e) { $("catalog").textContent = "Could not load the catalog: " + e.message; });
+  }
+  $("catFilter").addEventListener("input", function () { catPage = 0; if (catalog) showCatalog(); });
+  $("catFits").addEventListener("change", function () { catPage = 0; if (catalog) showCatalog(); });
+
+  function tab(which) {
+    if (which === "momoe" && $("tabMomoe").hidden) which = "rampart";
+    if (which === "momoe") loadMoCatalog();
+    [["rampart", "tabRampart", "rampartPane"], ["hf", "tabHf", "hfPane"], ["local", "tabLocal", "localPane"],
+     ["momoe", "tabMomoe", "momoePane"]].forEach(function (t) {
+      $(t[1]).classList.toggle("on", t[0] === which);
+      $(t[2]).hidden = t[0] !== which;
+    });
+    try { localStorage.setItem("studio-models-tab", which); } catch (e) {}
+  }
+  $("tabRampart").addEventListener("click", function () { tab("rampart"); });
+  $("tabHf").addEventListener("click", function () { tab("hf"); $("hfQuery").focus(); });
+  $("tabLocal").addEventListener("click", function () { tab("local"); });
+  $("tabMomoe").addEventListener("click", function () { tab("momoe"); });
+
+  /* ---------- MoMoE's list ---------- */
+
+  var moCat = null, moCatFor = null;
+  function loadMoCatalog() {
+    if (moCat) return showMoCatalog();
+    get("momoecatalog.json").then(function (c) { moCat = c; showMoCatalog(); },
+      function (e) { $("moCatalog").textContent = "Could not read MoMoE's list: " + e.message; });
+  }
+  $("moFilter").addEventListener("input", function () { if (moCat) showMoCatalog(); });
+  $("moFits").addEventListener("change", function () { if (moCat) showMoCatalog(); });
+
+  /* is this size's model file in the store already (by its file name)? */
+  function moInstalled(z) {
+    var mf = (z.files || []).filter(function (f) { return f.role === "model"; })[0];
+    if (!mf) return null;
+    var name = (mf.path || mf.name).split("/").pop();
+    return st.installed.models.filter(function (m) { return shortName(m.file) === name; })[0] || null;
+  }
+
+  function showMoCatalog() {
+    var box = $("moCatalog"), q = $("moFilter").value.trim().toLowerCase(), fits = $("moFits").checked;
+    box.textContent = "";
+    if (!moCat || moCat.ok === false || !moCat.families) { box.textContent = "MoMoE's list: " + ((moCat && moCat.error) || "not available"); return; }
+    var shown = 0;
+    moCat.families.forEach(function (f) {
+      if (q && (f.title + " " + f.id + " " + (f.by || "")).toLowerCase().indexOf(q) < 0) return;
+      if (fits && f.runs_here === false) return;
+      var sizes = (f.sizes || []).filter(function (z) { return z.in_menu !== false && (!fits || z.fits !== "no"); });
+      if (!sizes.length) return;
+      shown++;
+      var card = el("div", "card");
+      var head = el("div", "row");
+      head.appendChild(el("strong", "", f.title));
+      if (f.images) head.appendChild(el("span", "badge", "images"));
+      if (f.drafting && f.drafting.kind) head.appendChild(el("span", "badge", f.drafting.kind + " drafting"));
+      head.appendChild(el("span", "muted", f.engine ? "engine: " + f.engine : ""));
+      card.appendChild(head);
+      card.appendChild(el("p", "note", [f.by, f.about].filter(Boolean).join(" · ")));
+      if (f.license) card.appendChild(el("p", "note muted", "License: " + f.license));
+      var t = el("table"), tb = el("tbody");
+      sizes.forEach(function (z) {
+        var tr = el("tr"), n = el("td");
+        n.appendChild(el("div", "", z.label || z.id));
+        if (z.about) n.appendChild(el("div", "muted", z.about));
+        tr.appendChild(n);
+        tr.appendChild(el("td", "num", z.download_gb ? z.download_gb + " GB" : ""));
+        tr.appendChild(el("td", "num hide-narrow", z.ram_gb ? z.ram_gb + " GB RAM" : ""));
+        var fitTd = el("td", "hide-narrow");
+        if (z.recommended) fitTd.appendChild(el("span", "badge ok", "recommended"));
+        if (z.fits === "tight") fitTd.appendChild(el("span", "badge warn", "tight"));
+        if (z.fits === "no") fitTd.appendChild(el("span", "badge bad", "does not fit"));
+        if (z.experimental) fitTd.appendChild(el("span", "badge warn", "experimental"));
+        if (z.fits_why) fitTd.title = z.fits_why;
+        tr.appendChild(fitTd);
+        var act = el("td"); act.style.textAlign = "right"; act.style.whiteSpace = "nowrap";
+        var have = moInstalled(z), busy = st.downloads.some(function (d) {
+          return d.source === "momoe:" + f.id + ":" + z.id && (d.state === "running" || d.state === "queued"); });
+        if (have) {
+          act.appendChild(el("span", "badge ok", "downloaded"));
+          act.appendChild(document.createTextNode(" "));
+          act.appendChild(button("Start", "primary", function () { openStart(have); $("sEngine").value = "momoe"; applyEngine(); }));
+        } else if (busy) act.appendChild(el("span", "badge warn", "downloading"));
+        else act.appendChild(button("Download", "primary", function () {
+          if (!confirm("Download " + f.title + " " + (z.label || z.id) + " (" + (z.download_gb || "?") + " GB) into rampart's model store?")) return;
+          post("download.json", { momoe: { family: f.id, size: z.id } }).then(refresh, fail);
+        }));
+        tr.appendChild(act);
+        tb.appendChild(tr);
+      });
+      t.appendChild(tb); card.appendChild(t);
+      box.appendChild(card);
+    });
+    if (!shown) box.textContent = "Nothing matches.";
+  }
+  try { var savedTab = localStorage.getItem("studio-models-tab"); if (savedTab) tab(savedTab); } catch (e) {}
+
+  function showRepo(repo, box) {
+    box.textContent = "Reading " + repo + "…";
+    get("repo.json?repo=" + encodeURIComponent(repo)).then(function (m) {
+      box.textContent = "";
+      box.appendChild(modelItem(m, repo));
+    }, function (e) { box.textContent = e.message; box.className = "error"; });
+  }
+
+  $("hfForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var q = $("hfQuery").value.trim(), box = $("hfResults");
+    if (!q) return;
+    box.textContent = "";
+    if (/^[\w.-]+\/[\w.-]+$/.test(q) || /^https:\/\/huggingface\.co\//.test(q)) {
+      var one = el("div"); box.appendChild(one); return showRepo(q.replace(/^https:\/\/huggingface\.co\//, ""), one);
+    }
+    box.textContent = "Searching…";
+    get("search.json?q=" + encodeURIComponent(q)).then(function (r) {
+      box.textContent = "";
+      if (!r.results.length) box.textContent = "No GGUF models found.";
+      r.results.forEach(function (x) {
+        var it = el("div", "item"), row = el("div", "row");
+        row.appendChild(hfLink(x.repo, "name mono hf"));
+        row.appendChild(el("span", "grow"));
+        if (x.gated) row.appendChild(el("span", "badge warn", "gated"));
+        row.appendChild(el("span", "muted", x.downloads.toLocaleString() + " downloads"));
+        var slot = el("div");
+        row.appendChild(button("Files", "", function (ev) {
+          var b = ev.target;
+          if (slot.firstChild) { slot.textContent = ""; slot.className = ""; b.textContent = "Files"; return; }
+          b.textContent = "Hide files";
+          showRepo(x.repo, slot);
+        }));
+        it.appendChild(row); it.appendChild(slot);
+        box.appendChild(it);
+      });
+    }, function (e) { box.textContent = e.message; });
+  });
+
+  /* ---------- start ---------- */
+
+  fetch("/apps/ris/me.json", { credentials: "same-origin" }).then(function (r) {
+    if (r.status === 401 || r.status === 403) { location.href = "/apps/auth/login?returnTo=/models/"; return null; }
+    return r.json();
+  }).then(function (info) {
+    if (!info) return;
+    me = info;
+    $("who").textContent = me.user + (me.admin ? " (administrator)" : "");
+    if (!me.admin) { $("notAdmin").hidden = false; return; }
+    $("page").hidden = false;
+    refresh();
+    loadCatalog();
+  });
+})();
+</script>
+</body>
+</html>

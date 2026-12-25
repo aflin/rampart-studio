@@ -15,7 +15,7 @@ from . import fp8, int8
 from .autoencoder import AutoEncoder, latent_ids
 from .base import IMAGE_ROPE_SCALE, Model, noise, reference_image, start_tokens
 from .dit import DiT, Sample, rope_table
-from .stream import STREAM_SLOTS, GiB, tensor_bytes
+from .stream import STREAM_SLOTS, GiB, gpu_free, tensor_bytes, physical_ram
 from .text_encoder import TextEncoder
 
 FLOW_MAP_KEY = "ref_time_in.in_layer.weight"
@@ -64,11 +64,11 @@ class Engine(Model):
         super().__init__(log)
         self.device = device
         t0 = time.time()
-        free, total = torch.cuda.mem_get_info(device)
+        free, total = gpu_free(device)
         if gpu_memory:  # a hard limit, so the engine leaves the rest of the GPU alone
             torch.cuda.set_per_process_memory_fraction(min(1.0, gpu_memory * GiB / total), torch.device(device).index or 0)
         budget = (gpu_memory * GiB if gpu_memory else free - MEMORY_MARGIN) - working_memory * GiB
-        ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        ram = physical_ram()
         if torch.cuda.get_device_properties(device).is_integrated or total > 0.8 * ram:
             budget = math.inf  # memory shared with the CPU (DGX Spark): streaming would only copy RAM to RAM
         self.ae = load_autoencoder(ae_path, device)

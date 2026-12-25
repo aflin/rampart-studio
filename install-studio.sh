@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rampart Image Studio installer
+# Rampart Studio installer
 #
 #   curl -fsSL https://rampart.dev/install-studio.sh | sh
 #   curl -fsSL https://rampart.dev/install-studio.sh | sh -s -- [DIR] [setup.sh options]
@@ -47,7 +47,7 @@ check_dir() {
     elif [ -f "$1/setup.sh" ] && [ -f "$1/studio.sh" ]; then
         update=$(cat "$1/.studio-release" 2>/dev/null || echo "an earlier release")
     elif [ -n "$(ls -A "$1" 2>/dev/null)" ]; then
-        problem="$1 exists and is not a Rampart Image Studio install; choose another directory"
+        problem="$1 exists and is not a Rampart Studio install; choose another directory"
     fi
 }
 
@@ -55,7 +55,7 @@ if [ -z "$dir" ]; then
     dir=$PWD/rampart-studio
     if have_tty; then
         while :; do
-            printf 'Install Rampart Image Studio %s into [%s]: ' "$version" "$dir" > /dev/tty
+            printf 'Install Rampart Studio %s into [%s]: ' "$version" "$dir" > /dev/tty
             read -r answer < /dev/tty || answer=
             answer=${answer:-$dir}
             case $answer in "~"|"~/"*) answer=$HOME${answer#"~"} ;; esac
@@ -71,18 +71,18 @@ check_dir "$dir"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if [ "$update" = "$version" ]; then
-    echo "$dir already has Rampart Image Studio $version; reinstalling its files (settings, packages, weights and images are kept)"
+    echo "$dir already has Rampart Studio $version; reinstalling its files (settings, packages, weights and images are kept)"
 elif [ -n "$update" ]; then
-    echo "Updating $dir from $update to Rampart Image Studio $version (settings, packages, weights and images are kept)"
+    echo "Updating $dir from $update to Rampart Studio $version (settings, packages, weights and images are kept)"
 else
-    echo "Installing Rampart Image Studio $version into $dir"
+    echo "Installing Rampart Studio $version into $dir"
 fi
 curl -fsSL "https://github.com/$REPO/archive/refs/tags/$version.tar.gz" -o "$tmp/release.tar.gz" \
     || die "could not download release $version"
 mkdir "$tmp/x"
 tar xzf "$tmp/release.tar.gz" -C "$tmp/x" || die "could not unpack release $version"
 src=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -1)
-[ -n "$src" ] && [ -f "$src/setup.sh" ] || die "release $version does not look like Rampart Image Studio"
+[ -n "$src" ] && [ -f "$src/setup.sh" ] || die "release $version does not look like Rampart Studio"
 mkdir -p "$dir"
 cp -R "$src/." "$dir/"
 echo "$version" > "$dir/.studio-release"
@@ -100,7 +100,7 @@ echo
 if [ $rc -ne 0 ]; then
     echo "setup did not finish; fix the problem above and run it again:  cd $dir && ./setup.sh"
 elif [ -n "$update" ]; then
-    echo "Updated $dir to $version.  If Rampart Image Studio is running, restart it:"
+    echo "Updated $dir to $version.  If Rampart Studio is running, restart it:"
     echo "    cd $dir && ./studio.sh restart"
 else
     echo "Installed in $dir.  Start it with:"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish a release of Rampart Image Studio on GitHub: pushes main, tags it and creates the
+# Publish a release of Rampart Studio on GitHub: pushes main, tags it and creates the
 # release (with GitHub's tar.gz and zip of the source).  Run from a clean checkout of main.
 #   ./release.sh            asks for the version (Enter takes the suggested next one)
 #   ./release.sh 0.2.0      that version (still asks before publishing)
@@ -41,7 +41,7 @@ read -r -p "Publish? [y/N] " ok
 [[ $ok =~ ^[Yy] ]] || { echo "Nothing done."; exit 0; }
 
 git push -q origin main
-git tag -a "$version" -m "Rampart Image Studio ${version#v}"
+git tag -a "$version" -m "Rampart Studio ${version#v}"
 git push -q origin "$version"
-gh release create "$version" --verify-tag --title "Rampart Image Studio ${version#v}" --notes ""
+gh release create "$version" --verify-tag --title "Rampart Studio ${version#v}" --notes ""
 echo "Download: https://github.com/aflin/rampart-studio/archive/refs/tags/$version.tar.gz"

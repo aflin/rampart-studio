@@ -1,10 +1,14 @@
 # created by setup.sh
 /rampart/
+/momoe/
+/momoe.previous/
+/demo/
 /engine/pylib/
 /engine/pycache/
 /weights/
 /studio.conf
 /studio.conf.tmp
+/web_server/html/css/skin.css
 *.part
 
 # created while running
@@ -12,6 +16,7 @@
 /web_server/logs/
 /web_server/server.pid
 /web_server/server.fg.pid
+/web_server/letsencrypt_wd/
 /engine/engine.pid
 /engine/engine.args
 /engine/engine.log*

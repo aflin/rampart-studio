@@ -14,6 +14,8 @@
   POST /cancel     {"id"}
   POST /load       {"model"}  load it as soon as nothing else is waiting or running; requests
                    without a model then use it
+  POST /unload     unload every model as soon as nothing is waiting or running, freeing its
+                   memory (for a chat model); the next image loads its model again
   GET  /image?name=img_00001_.png                                   -> the PNG
 
 Files are written to --out as img_NNNNN_.png.  References and init images are file names in --out or --refs.
@@ -33,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "pylib")]  # packages are installed with pip3r --target pylib
 
 MAC = sys.platform == "darwin"  # Apple silicon: the MLX backend; elsewhere CUDA
-ROOT = os.path.dirname(HERE)  # the Rampart Image Studio checkout
+ROOT = os.path.dirname(HERE)  # the Rampart Studio checkout
 WEIGHTS = os.path.join(ROOT, "weights", "flux-3-image-klein")
 INT8_DIT = os.path.join(ROOT, "weights", "flux-3-image-klein-comfy", "flux3-image-klein-int8-convrot.safetensors")
 FP8_DIT = os.path.join(WEIGHTS, "variants", "fp8r", "model.safetensors")
@@ -131,6 +133,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/load":
                 self.engine.want(str(body.get("model", "")))
                 return self._send(200, {"ok": True})
+            if url.path == "/unload":
+                self.engine.unload()
+                return self._send(200, {"ok": True})
             if url.path == "/cancel":
                 return self._send(200, {"canceled": self.engine.cancel(str(body.get("id", "")))})
         except (ValueError, KeyError, TypeError) as error:
@@ -178,7 +183,7 @@ def main():
         p.error(f"--models: give klein and/or ming (got {args.models!r})")
     engine = Handler.engine = EngineBase(args.out, args.refs, args.max_active, args.pass_tokens, log=log,
                                          keep_loaded=args.keep_loaded)
-    if "klein" in models:
+    def add_klein():
         if MAC:
             def load_klein():
                 from ris_engine.mlx_engine import MLXEngine
@@ -192,7 +197,7 @@ def main():
                 return Engine(args.dit or default_dit(), args.text_encoder, args.ae, args.device, not args.no_compile,
                               log=log, gpu_memory=args.gpu_memory, working_memory=args.working_memory)
         engine.add_model("klein", "FLUX 3 Image Klein", load_klein, can_edit=True)
-    if "ming" in models:
+    def add_ming():
         if MAC:
             def load_ming():
                 from ris_engine.ming_mlx.engine import MingMLXEngine
@@ -207,6 +212,9 @@ def main():
                 return MingEngine(weights, args.device, log=log, gpu_memory=args.gpu_memory,
                                   working_memory=args.working_memory)
         engine.add_model("ming", "Ming-Image", load_ming, can_edit=True)
+    # in --models order: the first is loaded at start, and is what a request without a model falls back to
+    for name in models:
+        {"klein": add_klein, "ming": add_ming}[name]()
     if not MAC:
         make_room_for_cuda(log)
     engine.load(models[0])  # now, so a model that cannot load stops the engine before it listens
