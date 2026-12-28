@@ -18,7 +18,8 @@
     var list = [], conv = null, running = null, pending = [];
     var prefs = {
         model: '', search: false, code: false, think: true, effort: '', system: '',
-        temperature: '', top_p: '', top_k: '', max_tokens: '', display: 'running'
+        temperature: '', top_p: '', top_k: '', max_tokens: '', display: 'running',
+        bigInput: false          /* the larger message box: Enter adds a new line, Send sends */
     };
 
     /* ---------------- small helpers ---------------- */
@@ -170,10 +171,22 @@
         case 'settings':
             var storageChanged = m.storage !== serverSettings.storage;
             serverSettings = m;
+            showMemoryLink(!!(m.memory && m.memory.allowed && m.memory.on));
             if (storageChanged) useStorage(m.storage);
             useModels(m);
             buildToolMenu();
             return showToggles();
+        case 'app_tokens':
+            appTokens = m.list;
+            return drawAppTokens();
+        case 'app_token':
+            newToken = m;
+            return drawAppTokens();
+        case 'memory_stats':
+            memStats = m;
+            var mj = m.job && m.job.state === 'running';
+            if (mj) setTimeout(function () { sendCmd({ cmd: 'memory_stats' }); }, 2000);    /* indexing: follow it */
+            return drawMemStats();
         case 'admin':
             adminData = m;
             if (formWanted === 'admin') {        /* "Add server" from the tools menu */
@@ -343,7 +356,7 @@
     /* answer the conversation's last user message */
     function ask() {
         var c = conv;
-        var message = { role: 'assistant', parts: [], model: modelInfo[prefs.model] &&
+        var message = { role: 'assistant', parts: [], time: Date.now(), model: modelInfo[prefs.model] &&
                         modelInfo[prefs.model].name };
         var messages = outgoing(c.messages);
         c.messages.forEach(function (x) {         /* originals are sent once */
@@ -360,6 +373,7 @@
             cmd: 'chat', turn: running.id, model: prefs.model, messages: messages, conv: c.id,
             options: {
                 search: prefs.search, code: prefs.code, thinking: prefs.think, effort: prefs.effort,
+                memory: memoryOn(c), incognito: !!c.incognito,
                 system: prefs.system, allowed: c.allowed || [],
                 params: { temperature: num(prefs.temperature), top_p: num(prefs.top_p),
                           top_k: num(prefs.top_k), max_tokens: num(prefs.max_tokens) }
@@ -375,7 +389,7 @@
         if (running) return toast('Wait for the current answer, or stop it first.');
         if (!text && !pending.length) return;
         if (pending.some(function (a) { return a.loading; })) return toast('Still reading an attachment.');
-        var m = { role: 'user', content: text };
+        var m = { role: 'user', content: text, time: Date.now() };
         if (pending.length) m.attachments = pending;
         pending = [];
         if (!conv.messages.length) {
@@ -415,14 +429,17 @@
         });
     }
 
-    function newChat() {
-        conv = { id: uid('c'), title: 'New chat', messages: [] };
+    /* incognito: kept in this browser only, never remembered */
+    function newChat(incognito) {
+        conv = { id: uid('c'), title: incognito === true ? 'Incognito chat' : 'New chat', messages: [] };
+        if (incognito === true) conv.incognito = true;
         pending = [];
         showAttachments();
         renderThread();
         renderList();
         showComposer();
         showContext();
+        showToggles();
         notice('');
         $('input').focus();
     }
@@ -436,6 +453,7 @@
             renderList();
             showComposer();
             showContext();
+            showToggles();
             notice('');
             follow(true);
             if (window.innerWidth < 800) $('app').classList.remove('sidebar-open');
@@ -500,9 +518,12 @@
             if (!groups[name]) return;
             nav.appendChild(el('h2', '', name));
             groups[name].forEach(function (c) {
-                var row = el('div', 'conv' + (conv && c.id === conv.id ? ' active' : ''));
+                var row = el('div', 'conv' + (conv && c.id === conv.id ? ' active' : '') + (c.incognito ? ' incognito' : ''));
                 var open = button(c.title || 'Chat', 'title', function () { openChat(c.id); });
-                open.title = c.title;
+                open.title = c.title + (c.incognito ? ' (incognito: kept in this browser only, not remembered)' :
+                                        c.where === 'browser' ? ' (kept in this browser)' : '');
+                if (c.incognito) open.insertBefore(el('span', 'mark', 'Incognito'), open.firstChild);
+                else if (c.where === 'browser') open.insertBefore(el('span', 'mark', 'Browser'), open.firstChild);
                 row.appendChild(open);
                 var actions = el('span', 'actions');
                 actions.appendChild(button(c.pinned ? '★' : '☆', 'icon', function () {
@@ -541,6 +562,15 @@
                       .map(function (p) { return p.text; }).join('\n\n');
     }
 
+    /* a message's time: "14:05" today, "Dec 20, 14:05" this year, else with the year */
+    function when(ms) {
+        var d = new Date(ms), now = new Date(), t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        if (d.toDateString() === now.toDateString()) return t;
+        var o = { month: 'short', day: 'numeric' };
+        if (d.getFullYear() !== now.getFullYear()) o.year = 'numeric';
+        return d.toLocaleDateString([], o) + ', ' + t;
+    }
+
     function seconds(ms) {
         if (ms < 1000) return ms + ' ms';
         if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
@@ -551,6 +581,9 @@
         var thread = $('thread');
         thread.textContent = '';
         nodes = new WeakMap();
+        if (conv.incognito)
+            thread.appendChild(el('div', 'incognito-note', 'Incognito: this chat is kept only in this browser, and ' +
+                                  'nothing in it is remembered or searched later. Delete it from the list when you are done.'));
         if (!conv.messages.length)
             thread.appendChild(el('div', 'welcome', 'How can I help?'));
         conv.messages.forEach(function (m) { renderMessage(m, !running || running.message !== m); });
@@ -594,6 +627,7 @@
         bar.appendChild(button('Regenerate', 'ghost', function () { regenerate(m); }));
         bar.appendChild(button('Delete', 'ghost', function () { deleteMessage(m); }));
         var info = [];
+        if (m.time) info.push(when(m.time));
         if (m.ms) info.push(seconds(m.ms));
         if (m.usage) info.push(m.usage.completion + ' tokens');
         if (m.usage && m.usage.perSecond) info.push(m.usage.perSecond.toFixed(1) + ' tok/s');
@@ -610,6 +644,11 @@
         bar.appendChild(button('Copy', 'ghost', function (e) { copy(m.content, e.target); }));
         bar.appendChild(button('Edit', 'ghost', function () { edit(box, m); }));
         bar.appendChild(button('Delete', 'ghost', function () { deleteMessage(m); }));
+        if (m.time) {
+            var t = el('span', 'info', when(m.time));
+            t.title = new Date(m.time).toLocaleString();
+            bar.appendChild(t);
+        }
         box.appendChild(bar);
     }
 
@@ -1080,11 +1119,29 @@
         $('codebtn').hidden = !serverSettings.code;
         $('codebtn').setAttribute('aria-pressed', !!prefs.code);
         $('think').setAttribute('aria-pressed', !!prefs.think);
+        /* Memory: when the user has it on; per chat; an incognito chat has none */
+        var mo = serverSettings.memory, mb = $('memorybtn');
+        mb.hidden = !(mo && mo.allowed && mo.on);
+        mb.disabled = !!(conv && conv.incognito);
+        mb.setAttribute('aria-pressed', !!conv && memoryOn(conv));
+        mb.title = conv && conv.incognito ? 'An incognito chat is never remembered' :
+            'Memory for this chat: when off, this chat neither uses what is remembered nor adds to it';
         var on = serverSettings.servers.filter(function (s) { return s.selected; });
         $('mcpbtn').hidden = !serverSettings.mcp;
         if (!serverSettings.mcp) $('mcpmenu').hidden = true;
         $('mcpbtn').textContent = 'MCP' + (on.length ? ' (' + on.length + ')' : '') + ' ▾';
         $('mcpbtn').setAttribute('aria-pressed', on.length > 0);
+    }
+
+    /* the bar's Memory page link: memory offered and on for this user */
+    function showMemoryLink(on) {
+        $('memorynav').hidden = !on;
+        $('appnav').hidden = !me.images && !me.models && !on;
+    }
+
+    /* does this chat use and feed memory (when the user has memory on) */
+    function memoryOn(c) {
+        return !c.incognito && c.memory !== false;
     }
 
     /* an on/off switch: a checkbox drawn as one */
@@ -1111,7 +1168,7 @@
             var note = s.tools !== null ? s.tools + ' tools' : 'not connected yet';
             if (/^Failed/.test(adminNotes[s.id] || '')) note = 'could not connect';
             if (s.own) note += ' · yours';
-            if (s.shared) note += s.shared === 'all' ? ' · all users' : ' · administrators only';
+            if (s.shared) note += ' · ' + (SERVER_FOR[s.shared] || '').toLowerCase();
             text.appendChild(el('small', '', note));
             row.appendChild(text);
             if (s.own) {
@@ -1212,7 +1269,18 @@
     function resizeInput() {
         var t = $('input');
         t.style.height = 'auto';
-        t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.35) + 'px';
+        t.style.height = Math.min(t.scrollHeight, window.innerHeight * (prefs.bigInput ? 0.7 : 0.35)) + 'px';
+    }
+
+    /* the larger message box (as Signal's): taller, and Enter adds a new line; Send, or Ctrl/Cmd+Enter, sends */
+    function showInputSize() {
+        var big = !!prefs.bigInput, b = $('expandinput');
+        $('composer').classList.toggle('big', big);
+        b.setAttribute('aria-pressed', big);
+        b.title = big ? 'Back to the usual message box: Enter sends, Shift+Enter adds a new line'
+                      : 'A larger message box: Enter adds a new line, and Send (or Ctrl+Enter) sends';
+        $('input').placeholder = big ? 'Send a message (Enter adds a line; Send or Ctrl+Enter sends)' : 'Send a message';
+        resizeInput();
     }
 
     /* ---------------- settings ---------------- */
@@ -1254,7 +1322,9 @@
         return c;
     }
 
+    var memStats = null, settingsTabNow = null, appTokens = null, newToken = null;
     function openSettings(tab) {
+        settingsTabNow = tab;
         var d = $('settings');
         d.textContent = '';
         var head = el('div', 'dlg-head');
@@ -1290,6 +1360,122 @@
         bind('max_tokens', field(body, 'Most tokens per reply', textInput(prefs.max_tokens, 'default')));
         bind('display', field(body, 'Thinking and tool sections', select(
             [['collapsed', 'Collapsed'], ['running', 'Open while running'], ['open', 'Always open']], prefs.display)));
+        memorySection(body);
+    }
+
+    /* Memory: the user's own settings, all off until they turn them on (when the administrator offers it) */
+    function memorySection(body) {
+        var mo = serverSettings.memory;
+        if (!mo || !mo.allowed) return;
+        body.appendChild(el('h3', '', 'Memory'));
+        body.appendChild(el('p', 'note', 'The assistant remembers what you tell it to (and, if you choose, what seems worth keeping), ' +
+            'and can search your earlier chats. Only you see your memories. Turn it off for one chat with Memory under the message box; ' +
+            'Incognito chats are never remembered.'));
+        var on = field(body, 'Memory', check(mo.on));
+        var auto = field(body, 'Save memories automatically', check(mo.autoSave));
+        var convs = field(body, 'Search my past conversations', check(mo.searchConvs));
+        var read = mo.readerAllowed ? field(body, 'Read my chats afterwards', check(mo.readChats)) : null;
+        function dim(off) { [auto, convs, read].forEach(function (c) { if (c) c.disabled = off; }); }
+        dim(!mo.on);
+        body.appendChild(el('p', 'note', 'Saving automatically: the assistant keeps what seems useful later (preferences, facts about you and ' +
+            'your projects) as you chat. Otherwise it saves only when you ask it to remember something. Searching past conversations indexes your chats kept on this server' +
+            (serverSettings.storage === 'server' ? '' : ' (chats are kept in your browser here, so there are none to index)') + '.' +
+            (read ? ' Reading chats afterwards: once a chat has been quiet for a few minutes it is read again for lasting facts the ' +
+                    'assistant missed, and for a summary that helps searching (one or two more requests to your model per chat, which ' +
+                    'cost money with a paid online service). Health, money and other private matters are left out.' : '')));
+        function set(o) { sendCmd(Object.assign({ cmd: 'memory_set' }, o)); }
+        on.addEventListener('change', function () { dim(!on.checked); set({ on: on.checked }); });
+        auto.addEventListener('change', function () { set({ autoSave: auto.checked }); });
+        convs.addEventListener('change', function () { set({ searchConvs: convs.checked }); });
+        if (read) read.addEventListener('change', function () { set({ readChats: read.checked }); });
+        /* what is stored, and the index of past chats while it is being made */
+        var line = el('p', 'note');
+        line.id = 'memstats';
+        body.appendChild(line);
+        if (!memStats) line.textContent = 'Reading what is stored…';
+        else drawMemStats();
+        sendCmd({ cmd: 'memory_stats' });            /* the assistant may have saved some since */
+        var bar = el('div', 'row');
+        bar.appendChild(button('Forget all memories', 'danger', function () {
+            if (confirm('Forget every memory the assistant has saved for you? This cannot be undone.')) sendCmd({ cmd: 'memory_forget', what: 'memories' });
+        }));
+        bar.appendChild(button('Forget everything', 'danger', function () {
+            if (confirm('Forget every memory, and remove your conversations from memory\'s index (your chats themselves are kept)? ' +
+                        '"Search my past conversations" is turned off. This cannot be undone.')) sendCmd({ cmd: 'memory_forget', what: 'all' });
+        }));
+        body.appendChild(bar);
+        var link = el('p', 'note');
+        link.appendChild(document.createTextNode('Your saved memories, to search, change and forget, and your past conversations: the '));
+        var a = el('a', '', 'Memory page'); a.href = '/memory/';
+        link.appendChild(a); link.appendChild(document.createTextNode('.'));
+        body.appendChild(link);
+        appSection(body);
+    }
+
+    /* tokens for other apps: the memory MCP server (apps/mcp.js) */
+    function appSection(body) {
+        body.appendChild(el('h4', '', 'Connect another app'));
+        body.appendChild(el('p', 'note', 'Other apps that speak MCP (Claude Code, Claude Desktop, other agents) can search your memory ' +
+            'and save to it, with a token of their own. A token is shown once, when it is made; revoke it here when the app ' +
+            'no longer needs it. It works while Memory is on, and reaches your past chats only if "Search my past conversations" is on.'));
+        var row = el('div', 'row mem-add');
+        var name = textInput('', 'Name of the app, e.g. "Claude Code on my laptop"');
+        function make() { sendCmd({ cmd: 'app_token_add', name: name.value.trim() || 'app' }); name.value = ''; }
+        name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); make(); } });
+        row.appendChild(name); row.appendChild(button('Make a token', 'ghost', make));
+        body.appendChild(row);
+        var box = el('div', 'app-tokens');
+        box.id = 'apptokens';
+        body.appendChild(box);
+        newToken = null;
+        drawAppTokens();
+        sendCmd({ cmd: 'app_tokens' });
+    }
+
+    function drawAppTokens() {
+        var box = $('apptokens');
+        if (!box) return;
+        box.textContent = '';
+        if (newToken) {
+            var url = location.origin + '/apps/mcp/memory', cmd = 'claude mcp add --transport http studio-memory ' + url +
+                ' --header "Authorization: Bearer ' + newToken.token + '"';
+            var made = el('div', 'token-made');
+            made.appendChild(el('p', '', 'Token for ' + newToken.name + ' (copy it now: it is not shown again):'));
+            var code = el('pre', 'token', newToken.token);
+            made.appendChild(code);
+            made.appendChild(button('Copy token', 'ghost', function (e) { copy(newToken.token, e.target); }));
+            made.appendChild(el('p', '', 'Address: ' + url + ', with the header Authorization: Bearer <token>. For Claude Code:'));
+            made.appendChild(el('pre', 'token', cmd));
+            made.appendChild(button('Copy command', 'ghost', function (e) { copy(cmd, e.target); }));
+            box.appendChild(made);
+        }
+        if (!appTokens) { box.appendChild(el('p', 'note', 'Reading…')); return; }
+        if (!appTokens.length) { box.appendChild(el('p', 'note', 'No apps connected.')); return; }
+        appTokens.forEach(function (t) {
+            var r = el('div', 'mem');
+            var head = el('div', 'mem-head');
+            head.appendChild(el('span', 'mem-text', t.name));
+            head.appendChild(el('span', 'mem-date', 'made ' + when(t.created) + (t.used ? ', last used ' + when(t.used) : ', not used yet')));
+            head.appendChild(el('span', 'spacer'));
+            head.appendChild(button('Revoke', 'ghost', function () {
+                if (confirm('Revoke the token for ' + t.name + '? That app can no longer reach your memory.')) {
+                    if (newToken && newToken.name === t.name) newToken = null;
+                    sendCmd({ cmd: 'app_token_remove', id: t.id });
+                }
+            }));
+            r.appendChild(head);
+            box.appendChild(r);
+        });
+    }
+
+    function drawMemStats() {
+        var line = $('memstats'), mo = serverSettings.memory;
+        if (!line || !memStats || !memStats.stats) return;
+        var st = memStats.stats, j = memStats.job, t = st.memories + (st.memories === 1 ? ' memory' : ' memories') + ' saved; ' +
+            st.conversations + (st.conversations === 1 ? ' conversation' : ' conversations') + ' searchable.';
+        if (j && j.state === 'running') t += ' Indexing your past chats: ' + j.done + ' of ' + j.total + '…';
+        else if (j && j.state === 'error' && mo && mo.searchConvs) t += ' Indexing stopped: ' + j.error + '.';
+        line.textContent = t;
     }
 
     function admin(settings) {
@@ -1315,6 +1501,16 @@
         storage.addEventListener('change', function () { admin({ storage: storage.value }); });
         var ws = field(body, 'Offer web search', check(adminData.webSearch));
         ws.addEventListener('change', function () { admin({ webSearch: ws.checked }); });
+        var mem = field(body, 'Offer memory to users', check(adminData.memory));
+        mem.addEventListener('change', function () { admin({ memory: mem.checked }); });
+        body.appendChild(el('p', 'note', 'Each user turns it on for themselves in their Chat settings (it is off until they do): ' +
+            'memories they ask the assistant to keep, optionally saved automatically, and a search of their chats kept on this server. ' +
+            'Turned off here, it is not offered or used; what users stored is kept until they forget it.'));
+        var mrd = field(body, 'Let users have their chats read afterwards', check(adminData.memoryReader));
+        mrd.addEventListener('change', function () { admin({ memoryReader: mrd.checked }); });
+        body.appendChild(el('p', 'note', 'Off by default. Allowed, each user can turn on "Read my chats afterwards" in their Memory settings: ' +
+            'a chat that has been quiet for a few minutes is read once more for memories and a summary, in the background. ' +
+            'It takes one or two more requests to the user\'s model per chat, so it keeps a local model busier.'));
         if (adminData.rampartDocsInstalled) {
             var rd = field(body, 'Offer Rampart\'s documentation to the model', check(adminData.rampartDocs));
             rd.addEventListener('change', function () { admin({ rampartDocs: rd.checked }); });
@@ -1386,7 +1582,7 @@
             var row = el('div', 'server');
             var top = el('div', 'server-top');
             top.appendChild(el('strong', '', s.name));
-            top.appendChild(el('small', '', (s.enabled ? '' : 'disabled · ') +
+            top.appendChild(el('small', '', (s.enabled ? '' : 'disabled · ') + (SERVER_FOR[s.users] || '') + ' · ' +
                 (s.transport === 'http' ? s.url : [s.command].concat(s.args || []).join(' '))));
             top.appendChild(el('span', 'spacer'));
             top.appendChild(button('Test', '', function () {
@@ -1441,7 +1637,10 @@
         return Object.keys(o || {}).map(function (k) { return k + sep + o[k]; }).join('\n');
     }
 
-    /* mode 'admin': a shared server.  mode 'mine': a user's own, HTTP only. */
+    /* who an administrator's server is for */
+    var SERVER_FOR = { me: 'Only me', admin: 'Administrators', all: 'All users' };
+
+    /* mode 'admin': a shared server, or one for this administrator only.  mode 'mine': a user's own, HTTP only. */
     function serverForm(server, mode) {
         var own = mode === 'mine';
         var s = server || { transport: 'http', enabled: true, users: 'admin', approval: 'ask' };
@@ -1470,7 +1669,11 @@
             ['readonly', 'Ask unless the tool is read-only'], ['never', 'Run without asking']], s.approval));
         if (!own) {
             users = field(body, 'Who may use it', select(
-                [['admin', 'Administrators'], ['all', 'All users']], s.users));
+                Object.keys(SERVER_FOR).map(function (k) { return [k, SERVER_FOR[k]]; }), s.users));
+            var whose = el('p', 'note', 'Only me: other administrators do not see it or its headers, and cannot use it.');
+            var showWhose = function () { whose.hidden = users.value !== 'me'; };
+            users.addEventListener('change', showWhose); showWhose();
+            body.appendChild(whose);
             enabled = field(body, 'Enabled', check(s.enabled !== false));
         }
         var off = (s.disabledTools || []).slice();
@@ -1530,14 +1733,19 @@
 
     /* ---------------- start ---------------- */
 
+    /* kept on the server: with this browser's store too, for incognito chats (one list of both) */
     function useStorage(kind) {
-        history = kind === 'server' ? StudioHistory.remote(api) : StudioHistory.local(me.user);
+        history = kind === 'server' ? StudioHistory.merged(StudioHistory.remote(api), StudioHistory.local(me.user))
+                                    : StudioHistory.local(me.user);
         var note = $('storagenote');
         note.textContent = '';
         history.persistent().then(function (ok) {
             note.appendChild(el('span', '', kind === 'server' ? 'Chats are saved on the server.'
                 : ok ? 'Chats are saved in this browser.'
                 : 'This browser refuses storage; chats last until you leave the page.'));
+            var inc = button('Incognito', 'ghost incognito-btn', function () { newChat(true); },
+                'A new chat kept only in this browser, never remembered or searched later');
+            note.appendChild(inc);
             if (kind === 'server') offerUpload(note);
         });
         if (conv) newChat();
@@ -1547,8 +1755,9 @@
 
     /* chats made while storage was in the browser */
     function offerUpload(note) {
-        var browser = StudioHistory.local(me.user), server = history;
+        var browser = history.browser, server = history.server;
         StudioHistory.importOld(browser).then(browser.list).then(function (l) {
+            l = l.filter(function (m) { return !m.incognito; });      /* those stay here */
             if (!l.length) return;
             var b = button('Move ' + l.length + ' chats from this browser', 'ghost', function () {
                 b.disabled = true;
@@ -1670,7 +1879,15 @@
         $('stop').addEventListener('click', stop);
         $('input').addEventListener('input', resizeInput);
         $('input').addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+            if (e.key !== 'Enter' || e.isComposing) return;
+            if (e.ctrlKey || e.metaKey) { e.preventDefault(); submit(); }                 /* sends in either box */
+            else if (!e.shiftKey && !prefs.bigInput) { e.preventDefault(); submit(); }   /* the larger box: a new line */
+        });
+        $('expandinput').addEventListener('click', function () {
+            prefs.bigInput = !prefs.bigInput;
+            savePrefs();
+            showInputSize();
+            $('input').focus();
         });
         $('modelbtn').addEventListener('click', function () {
             if ($('modelmenu').hidden) sendCmd({ cmd: 'settings' });
@@ -1686,6 +1903,12 @@
             prefs.code = !prefs.code;
             savePrefs();
             showToggles();
+        });
+        $('memorybtn').addEventListener('click', function () {
+            if (!conv || conv.incognito) return;
+            if (conv.memory === false) delete conv.memory; else conv.memory = false;
+            showToggles();
+            persist(conv);
         });
         $('think').addEventListener('click', function () {
             prefs.think = !prefs.think;
@@ -1741,10 +1964,18 @@
     }
 
     /* opened from Rampart Studio's Images page with ?image=JOB&index=N: that image, attached */
+    /* a chat named in the address (/chat/?conv=ID, as the Memory page links them): opened, and the address cleaned */
+    function openFromLink() {
+        var id = new URLSearchParams(location.search).get('conv');
+        if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return;
+        window.history.replaceState(null, '', location.pathname);
+        refreshList().then(function () { openChat(id); });
+    }
+
     function attachFromImages() {
         var q = new URLSearchParams(location.search), id = q.get('image');
         if (!id || !me.images) return;
-        history.replaceState(null, '', location.pathname);
+        window.history.replaceState(null, '', location.pathname);
         var index = parseInt(q.get('index'), 10) || 0;
         fetch('/apps/ris/status.json?id=' + encodeURIComponent(id), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
@@ -1770,17 +2001,19 @@
             for (var k in saved) prefs[k] = saved[k];
         } catch (e) {}
         serverSettings.storage = me.storage;
-        $('appnav').hidden = !me.images && !me.models;
         $('imagesnav').hidden = !me.images;
         $('modelsnav').hidden = !me.models;
+        showMemoryLink(!!me.memory);
         if (me.images) {                    /* inside Rampart Studio */
             $('brand').textContent = 'Rampart Studio';
             document.title = 'Chat · Rampart Studio';
         }
         wire();
+        showInputSize();
         conv = { id: uid('c'), title: 'New chat', messages: [] };
         useStorage(me.storage);
         newChat();
+        openFromLink();
         return connect().then(attachFromImages);
     }).catch(function (e) {
         if (e.message !== 'signed out') toast(e.message);

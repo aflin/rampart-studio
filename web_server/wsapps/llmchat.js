@@ -11,6 +11,7 @@
       admins, and users who may add models: {cmd:"model_mine"},
               {cmd:"model_add", model}, {cmd:"model_remove", model}
       {cmd:"chat", turn, model, messages, options}
+              options.memory false: no memory for this message (the Memory button); options.incognito: neither
       {cmd:"approve", id, answer:"allow"|"always"|"deny"}   (request_internet: "allow"|"all"|"deny")
       {cmd:"sandbox_procs", conv} -> {type:"sandbox_procs", conv, list}   (also sent as they change)
       {cmd:"sandbox_stop", conv, id}            stop a background process of the chat's sandbox
@@ -22,6 +23,14 @@
               {cmd:"mcp_remove", server}, {cmd:"mcp_test", server}
       admins: {cmd:"admin_get"}, {cmd:"admin_save", settings},
               {cmd:"mcp_test", server}
+      memory (lib/studio-memory.js), when the administrator offers it:
+              {cmd:"memory_set", on, autoSave, searchConvs, readChats}   the user's settings, saved
+              {cmd:"memory_stats"}                -> {type:"memory_stats", stats, job}
+              {cmd:"memory_forget", what: "memories"|"all"}   ("all" also turns off "Search my past conversations")
+              (the saved memories themselves: the Memory page, apps/memory.js)
+              tokens for other apps (the memory MCP server, apps/mcp.js):
+              {cmd:"app_tokens"} -> {type:"app_tokens", list}; {cmd:"app_token_add", name} -> {type:"app_token",
+              token, name} (the token, shown once) and app_tokens; {cmd:"app_token_remove", id} -> app_tokens
 
     This path must stay in protectedPaths (auth-conf.js): req.userAuth is
     the only thing that says who is asking.
@@ -64,12 +73,18 @@ function mayAddMcp(req) {
     return isAdmin(req) || !!store.settings().userMcp;
 }
 
+/* an administrator's server for themselves only (users: "me", owner: their name) is not for the other administrators
+   to use, see (its headers may hold a key) or change; the rest are every administrator's */
+function mayManage(req, s) {
+    return s.users != "me" || s.owner === req.userAuth.username;
+}
+
 /* the MCP servers open to this user: those the administrator shares with
    them, which may be anywhere or a program on this machine, and, if allowed,
    the user's own, which are `restricted' to public addresses. */
 function userServers(req) {
     var list = store.settings().mcpServers.filter(function (s) {
-        return s.enabled !== false && (s.users == "all" || isAdmin(req));
+        return s.enabled !== false && (s.users == "all" || (isAdmin(req) && mayManage(req, s)));
     });
     if (!mayAddMcp(req)) return list;
     return list.concat(store.userRec(req.userAuth.username).servers.map(function (s) {
@@ -84,30 +99,16 @@ function mayAddModel(req) {
     return isAdmin(req) || !!store.settings().userModels;
 }
 
-/* the models open to this user, in the menu's order: {id: {entry, kind}} */
+/* the models open to this user, in the menu's order: {id: {entry, kind}} (lib/studio-llm.js, which the
+   memory job shares) */
 function userModels(req) {
-    var out = {}, file = llms.fileModels();
-    for (var id in file)
-        if (id != "defaultModel") out[id] = { entry: file[id], kind: "config" };
-    store.settings().models.forEach(function (d) {
-        if (d.users == "all" || isAdmin(req))
-            out[d.id] = { entry: llms.entry(d, false), kind: "shared", users: d.users };
-    });
-    if (mayAddModel(req))
-        store.userRec(req.userAuth.username).models.forEach(function (d) {
-            out[d.id] = { entry: llms.entry(d, true), kind: "own" };
-        });
-    return out;
+    return llms.userModels(req.userAuth.username, isAdmin(req));
 }
 
 /* the id asked for if this user may use it, else their choice, else the administrators' default,
    else the model Rampart Studio runs, else studio-models.js's default, else the first */
 function modelId(req, models, id) {
-    var wanted = [id, store.userRec(req.userAuth.username).model, store.settings().defaultModel,
-                  models.studio ? "studio" : null, llms.fileModels().defaultModel];
-    for (var i = 0; i < wanted.length; i++)
-        if (wanted[i] && models.hasOwnProperty(wanted[i])) return wanted[i];
-    return Object.keys(models)[0];
+    return llms.modelId(req.userAuth.username, models, id);
 }
 
 /* what any user may know: nothing of the URLs, keys, headers or commands of
@@ -117,6 +118,8 @@ function publicSettings(req) {
     var servers = userServers(req), canAdd = mayAddMcp(req), models = userModels(req);
     return {
         type: "settings", storage: s.storage, webSearch: s.webSearch,
+        memory: { allowed: s.memory !== false, on: rec.memory.on, autoSave: rec.memory.autoSave, searchConvs: rec.memory.searchConvs,
+                  readerAllowed: !!s.memoryReader, readChats: rec.memory.readChats },
         mcp: canAdd || servers.length > 0,      /* whether to show the menu */
         canAdd: canAdd,
         servers: servers.map(function (m) {
@@ -166,6 +169,46 @@ function modelMessage(m) {
              error: m.info.online ? undefined : m.info.error };
 }
 
+/* ---- the chat model and the image engine taking turns on one GPU (lib/studio-gputurns.js) ---- */
+
+function gpuTurns() { return require(lib + "studio-gputurns.js"); }
+
+/* this connection's answer no longer holds the chat model */
+function releaseGpu(req) {
+    if (req.conn && req.conn.gpuKey) { gpuTurns().chatEnd(req.conn.gpuKey); req.conn.gpuKey = null; }
+}
+
+/* a question for the chat model Rampart Studio runs, while it takes turns with the image engine: brought back
+   first if images parked it (the page is told what it waits for), and held while the answer is written, so
+   no image parks it meanwhile.  Other models, or no turns: chat() at once. */
+function chatTurn(req, cmd) {
+    var turns = gpuTurns();
+    if ((!turns.active() && !turns.parked()) || modelId(req, userModels(req), cmd.model) !== "studio") return chat(req, cmd);
+    function fail(msg) {
+        releaseGpu(req);
+        req.wsSend({ type: "error", turn: cmd.turn, message: msg });
+        req.wsSend({ type: "done", turn: cmd.turn });
+    }
+    function go() {
+        releaseGpu(req);
+        req.conn.gpuKey = turns.turnKey(req.userAuth.username, cmd.turn);
+        turns.chatBegin(req.conn.gpuKey);
+        if (turns.parked()) { releaseGpu(req); return wait(); }     /* parked again in the moment between */
+        try { chat(req, cmd); }
+        catch (e) { agent.stop(req.conn); fail(e.message); }
+    }
+    function wait() {
+        req.conn.waitingTurn = cmd.turn;
+        turns.toChat(function (err) {
+            if (req.conn.waitingTurn !== cmd.turn) return;            /* stopped, or another question since */
+            delete req.conn.waitingTurn;
+            if (err) return fail("The chat model could not be loaded: " + err + ".");
+            go();
+        }, function (text) { req.wsSend({ type: "status", turn: cmd.turn, text: text }); });
+    }
+    if (turns.parked()) wait(); else go();
+}
+
 /* ---- a question ---- */
 
 function number(v, min, max) {
@@ -201,13 +244,27 @@ function chat(req, cmd) {
     if (offerDocs()) system += "\n\n" + DOCS_PROMPT;
     if (o.system) system += "\n\n" + String(o.system);
 
-    var wanted = store.userRec(req.userAuth.username).selected;
+    var rec = store.userRec(req.userAuth.username), wanted = rec.selected;
+    var chatId = typeof cmd.conv == "string" && /^[A-Za-z0-9_-]{1,64}$/.test(cmd.conv) ? cmd.conv : null;
+    /* memory: offered by the administrator, turned on by the user, and not off for this chat (the Memory button,
+       or an incognito chat); past chats only if they turned that on too and chats are kept here */
+    var mem = null;
+    if (settings.memory !== false && rec.memory.on && o.memory !== false && !o.incognito) {
+        var mt = require(lib + "studio-memorytools.js");
+        mem = mt.forTurn(req.userAuth.username, chatId, {
+            recall: rec.memory.searchConvs && settings.storage === "server", autoSave: rec.memory.autoSave,
+            context: m.info.maxTokens });
+        try { system += "\n\n" + mt.prompt(mem); } catch (e) { mem = null; }
+    }
+    /* a chat the memory job reads once it is idle: busy from now (it is saved again when the answer is done) */
+    if (chatId && store.learns(req.userAuth.username, { id: chatId, incognito: !!o.incognito, memory: o.memory })) {
+        try { require(lib + "studio-memory.js").enqueue(req.userAuth.username, isAdmin(req), chatId); } catch (e) {}
+    }
     agent.stop(req.conn);
     req.conn.llama = llms.turnClient(m.entry, m.client);
     req.conn.vision = m.info.vision;
 
-    var code = !!o.code && mayCode(req), chatId = typeof cmd.conv == "string" && /^[A-Za-z0-9_-]{1,64}$/.test(cmd.conv) ?
-        cmd.conv : null;
+    var code = !!o.code && mayCode(req);
     var opts = {
         id: cmd.turn, messages: cmd.messages, system: system, params: params,
         /* a task with the code tools takes many more calls than a question */
@@ -222,6 +279,7 @@ function chat(req, cmd) {
         sandbox: code,
         sandboxApproval: sandbox.settings().approval,
         rampartDocs: offerDocs(),
+        memory: mem,
         chat: chatId
     };
 
@@ -254,6 +312,8 @@ function chat(req, cmd) {
 
 /* a short title for a conversation, from its opening */
 function title(req, cmd) {
+    /* not worth bringing back a chat model parked for images */
+    if (gpuTurns().parked() && modelId(req, userModels(req), cmd.model) === "studio") return;
     var m = model(req, cmd.model), side = llms.turnClient(m.entry, m.client), out = "";
     if (!side.model) return;
     var params = { temperature: 0.2, max_tokens: 2048 };
@@ -283,17 +343,18 @@ function stringMap(o) {
 }
 
 /* one MCP server definition from the admin form; null if unusable */
-function cleanServer(s) {
+function cleanServer(s, user) {
     /* "u_" is kept for users' own servers */
     if (!s || !/^[a-z0-9_\-]{1,24}$/.test(s.id || "") || /^u_/.test(s.id)) return null;
     var out = {
         id: s.id, name: str(s.name || s.id, 100),
         transport: s.transport == "stdio" ? "stdio" : "http",
         enabled: s.enabled !== false,
-        users: s.users == "all" ? "all" : "admin",
+        users: /^(all|me)$/.test(s.users) ? s.users : "admin",
         approval: /^(ask|readonly|never)$/.test(s.approval) ? s.approval : "ask",
         disabledTools: (s.disabledTools || []).map(function (t) { return str(t, 200); })
     };
+    if (out.users == "me") out.owner = user;
     if (out.transport == "http") {
         if (!/^https?:\/\//i.test(s.url || "")) return null;
         out.url = str(s.url);
@@ -311,11 +372,74 @@ function connectionKey(s) {
     return JSON.stringify([s.transport, s.url, s.headers, s.command, s.args, s.env]);
 }
 
+/* ---- memory: each user's own settings, all off until they turn them on ---- */
+
+function memory() { return require(lib + "studio-memory.js"); }
+
+/* the background index of the user's chats kept here (memory-job.js): its progress, or null */
+function memoryJob(user) {
+    var j;
+    try { j = JSON.parse(readFile(serverConf.dataRoot + "/memory/jobs/" + memory().tables(user).m.slice(2) + ".json", true)); }
+    catch (e) { return null; }
+    /* written as "running" by memory_set; the job itself never took over (it counts its chats within a second) */
+    if (j.state === "running" && !j.total && Date.now() - j.started > 60000) { j.state = "error"; j.error = "the indexing job did not start"; }
+    return j;
+}
+
+function memoryStats(req) {
+    var user = req.userAuth.username;
+    return { type: "memory_stats", stats: memory().stats(user), job: memoryJob(user) };
+}
+
+function memorySet(req, cmd) {
+    var user = req.userAuth.username;
+    if (store.settings().memory === false) return req.wsSend({ type: "error", error: "Memory is turned off on this server." });
+    var rec = store.userRec(user), old = rec.memory;
+    var next = store.memorySettings({ on: cmd.on !== undefined ? cmd.on : old.on, autoSave: cmd.autoSave !== undefined ? cmd.autoSave : old.autoSave,
+                                      searchConvs: cmd.searchConvs !== undefined ? cmd.searchConvs : old.searchConvs,
+                                      readChats: cmd.readChats !== undefined ? cmd.readChats : old.readChats });
+    rec.memory = next;
+    store.saveUserRec(user, rec);
+    var was = old.on && old.searchConvs, now = next.on && next.searchConvs;
+    if (!was && now) {
+        /* index the chats kept here so far, in the background (new ones are indexed as they are saved); its
+           progress file says "running" from now, so that the page follows it from the first answer */
+        var jdir = serverConf.dataRoot + "/memory/jobs";
+        try {
+            rampart.utils.mkdir(jdir);
+            rampart.utils.writeFile(jdir + "/" + memory().tables(user).m.slice(2) + ".json",
+                                    JSON.stringify({ user: user, state: "running", done: 0, total: 0, started: Date.now() }));
+        } catch (e) {}
+        require(lib + "studio-llamaserver.js").launch(process.scriptPath,
+            ["env", "RIS_DATA_ROOT=" + serverConf.dataRoot, process.installPath + "/bin/rampart", process.scriptPath + "/memory-job.js", "index", user],
+            "/dev/null");
+    } else if (was && !now) memory().forgetAll(user, "conversations");      /* no index of them while it is off */
+    req.wsSend(publicSettings(req));
+    req.wsSend(memoryStats(req));
+}
+
+/* the user's tokens for other apps (never the tokens themselves, only their names and dates) */
+function appTokens(req) {
+    req.wsSend({ type: "app_tokens", list: store.tokens(req.userAuth.username) });
+}
+
+function memoryForget(req, cmd) {
+    var user = req.userAuth.username, what = cmd.what === "all" ? "all" : "memories";
+    if (what === "all") {
+        var rec = store.userRec(user);
+        rec.memory.searchConvs = false;            /* or it would index them all again */
+        store.saveUserRec(user, rec);
+    }
+    memory().forgetAll(user, what);
+    req.wsSend(publicSettings(req));
+    req.wsSend(memoryStats(req));
+}
+
 function adminGet(req) {
     var s = store.settings();
     var sb = sandbox.settings();
-    req.wsSend({ type: "admin", storage: s.storage, webSearch: s.webSearch, userMcp: s.userMcp,
-                 userModels: s.userModels, servers: s.mcpServers,
+    req.wsSend({ type: "admin", storage: s.storage, webSearch: s.webSearch, userMcp: s.userMcp, memory: s.memory !== false, memoryReader: !!s.memoryReader,
+                 userModels: s.userModels, servers: s.mcpServers.filter(function (m) { return mayManage(req, m); }),
                  rampartDocs: s.rampartDocs !== false, rampartDocsInstalled: docs.available(),
                  defaultModel: s.defaultModel || "",
                  sandbox: { enabled: sb.enabled, users: sb.users, approval: sb.approval, timeout: sb.timeout,
@@ -329,6 +453,8 @@ function adminSave(req, cmd) {
     var s = store.settings(), n = cmd.settings || {};
     if (n.storage == "browser" || n.storage == "server") s.storage = n.storage;
     if (n.webSearch !== undefined) s.webSearch = !!n.webSearch;
+    if (n.memory !== undefined) s.memory = !!n.memory;
+    if (n.memoryReader !== undefined) s.memoryReader = !!n.memoryReader;
     if (n.userMcp !== undefined) s.userMcp = !!n.userMcp;
     if (n.userModels !== undefined) s.userModels = !!n.userModels;
     if (n.rampartDocs !== undefined) s.rampartDocs = !!n.rampartDocs;
@@ -346,17 +472,28 @@ function adminSave(req, cmd) {
         });
     }
     if (Array.isArray(n.mcpServers)) {
-        var old = {}, seen = {}, bad = [];
-        s.mcpServers.forEach(function (m) { old[m.id] = m; });
-        s.mcpServers = [];
+        /* other administrators' own servers, which this one was not shown, stay as they are */
+        var old = {}, seen = {}, bad = [], taken = [], user = req.userAuth.username, mine = [];
+        var others = s.mcpServers.filter(function (m) { return !mayManage(req, m); });
+        s.mcpServers.forEach(function (m) { if (mayManage(req, m)) old[m.id] = m; });
+        s.mcpServers = others;
         n.mcpServers.forEach(function (m) {
-            var c = cleanServer(m);
+            var c = cleanServer(m, user);
+            if (c && others.some(function (x) { return x.id === c.id; })) { taken.push(c.name); return; }
             if (!c || seen[c.id]) { bad.push(str(m && (m.name || m.id), 100)); return; }
             seen[c.id] = true;
             /* keep the tool list while the connection is unchanged */
             if (old[c.id] && connectionKey(old[c.id]) == connectionKey(c)) c.tools = old[c.id].tools;
+            if (c.users == "me" && !old[c.id]) mine.push(c.id);
             s.mcpServers.push(c);
         });
+        if (mine.length) {                  /* a new one of their own is turned on for them, as a user's own is */
+            var rec = store.userRec(user);
+            rec.selected = rec.selected.filter(function (id) { return mine.indexOf(id) < 0; }).concat(mine);
+            store.saveUserRec(user, rec);
+        }
+        if (taken.length) req.wsSend({ type: "error", message: "Not saved: another administrator has a server of their own with that name (" +
+            taken.join(", ") + "). Choose another name." });
         if (bad.length) req.wsSend({ type: "error", message: "Not saved (incomplete or duplicate): " + bad.join(", ") });
     }
     store.saveSettings(s);
@@ -391,7 +528,7 @@ function testServer(req, server, remember) {
 
 /* an administrator tests a shared server */
 function mcpTest(req, cmd) {
-    var server = store.settings().mcpServers.filter(function (m) { return m.id == cmd.server; })[0];
+    var server = store.settings().mcpServers.filter(function (m) { return m.id == cmd.server && mayManage(req, m); })[0];
     if (!server) return;
     testServer(req, server, function (tools) {
         var s = store.settings();
@@ -550,6 +687,8 @@ function sameOrigin(req) {
 
 function disconnect(req) {
     delete req.conn.uploading;
+    delete req.conn.waitingTurn;
+    releaseGpu(req);
     agent.stop(req.conn);
     sandbox.closeAll(req.conn);                     /* its chats' sandboxes, and their background processes */
     for (var id in req.conn.mcp) req.conn.mcp[id].client.close();
@@ -560,7 +699,12 @@ module.exports = function (req) {
     if (req.count == 0) {
         if (!req.userAuth || !sameOrigin(req)) return req.wsEnd();
         req.models = {};
-        req.conn = { send: function (msg) { req.wsSend(msg); }, mcp: {}, webCache: {}, turn: null };
+        req.conn = { send: function (msg) {
+                         if (msg && msg.type === "done") releaseGpu(req);
+                         else if (req.conn.gpuKey) gpuTurns().chatAlive(req.conn.gpuKey);
+                         req.wsSend(msg);
+                     },
+                     mcp: {}, webCache: {}, turn: null };
         req.wsOnDisconnect(function () { disconnect(req); });
         hello(req);
         return;
@@ -579,7 +723,7 @@ module.exports = function (req) {
         case "model_mine":   if (mayAddModel(req)) modelMine(req); break;
         case "model_add":    if (mayAddModel(req)) modelAdd(req, cmd); break;
         case "model_remove": if (mayAddModel(req)) modelRemove(req, cmd); break;
-        case "chat":     chat(req, cmd); break;
+        case "chat":     chatTurn(req, cmd); break;
         case "approve":  agent.approve(req.conn, cmd.id, cmd.answer); break;
         case "sandbox_procs":                       /* what runs in a chat's sandbox, for the page */
             req.wsSend({ type: "sandbox_procs", conv: cmd.conv, list: sandbox.processes(req.conn, String(cmd.conv || "")) });
@@ -587,9 +731,23 @@ module.exports = function (req) {
         case "sandbox_stop":
             sandbox.stopProcess(req.conn, String(cmd.conv || ""), String(cmd.id || ""));
             break;
-        case "cancel":   delete req.conn.uploading; agent.stop(req.conn); break;
+        case "cancel":   delete req.conn.uploading; delete req.conn.waitingTurn; agent.stop(req.conn); releaseGpu(req); break;
         case "title":    title(req, cmd); break;
         case "settings": req.wsSend(publicSettings(req)); break;
+        case "memory_set":    memorySet(req, cmd); break;
+        case "memory_stats":  req.wsSend(memoryStats(req)); break;
+        case "memory_forget": memoryForget(req, cmd); break;
+        case "app_tokens":    if (store.settings().memory !== false) appTokens(req); break;
+        case "app_token_add":
+            if (store.settings().memory === false) break;
+            var made = store.addToken(req.userAuth.username, cmd.name);
+            if (made.error) req.wsSend({ type: "error", message: made.error });
+            else req.wsSend({ type: "app_token", token: made.token, name: made.name });
+            appTokens(req);
+            break;
+        case "app_token_remove":
+            if (store.settings().memory !== false) { store.removeToken(req.userAuth.username, cmd.id); appTokens(req); }
+            break;
         case "admin_get":  if (isAdmin(req)) adminGet(req); break;
         case "admin_save": if (isAdmin(req)) adminSave(req, cmd); break;
         case "mcp_test":
@@ -606,6 +764,7 @@ module.exports = function (req) {
         req.wsSend({ type: "error", turn: cmd.turn, message: e.message });
         if (cmd.cmd == "chat") {
             agent.stop(req.conn);
+            releaseGpu(req);
             req.wsSend({ type: "done", turn: cmd.turn });
         }
     }

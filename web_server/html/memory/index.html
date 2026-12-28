@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory · Rampart Studio</title>
+<link rel="stylesheet" href="/css/studio-theme.css">
+<script src="/js/studio-theme.js"></script>
+<style>
+/* Rampart Studio's Memory page: what the assistant remembers about the signed-in user (apps/memory.js,
+   lib/studio-memory.js): their saved memories, to search, add, change, pin and forget, and their past
+   conversations, to search.  Colours and sizes: css/studio-theme.css (and css/skin.css). */
+body { margin: 0; background: var(--bg); color: var(--text); font: var(--font-size)/var(--line-height) var(--font); }
+.wrap { max-width: var(--page-width); margin: 0 auto; padding: 20px 16px 60px; box-sizing: border-box; }
+h2 { font-size: 17px; margin: 24px 0 10px; }
+h2 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 8px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grow { flex: 1; }
+.muted, .note { color: var(--muted); font-size: 13px; }
+.tabs { display: flex; gap: 6px; margin: 4px 0 14px; }
+.tabs button { padding: 6px 14px; border-radius: 999px; }
+.tabs button.on { background: var(--bubble); border-color: var(--accent); color: var(--accent); }
+.bar input[type=search], .bar input[type=text] { flex: 1; min-width: 180px; }
+.bar input, .bar select, .edit textarea, .edit select { font: inherit; padding: 6px 9px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); color: var(--text); }
+.list { margin-top: 12px; }
+.item { border-bottom: 1px solid var(--line); padding: 10px 2px; }
+.item:last-child { border-bottom: 0; }
+.item.pinned { background: var(--panel); border-radius: var(--radius); padding: 10px 8px; }
+.head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.kind { text-transform: uppercase; letter-spacing: .03em; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.mtitle { font-weight: 600; margin: 4px 0 0; overflow-wrap: anywhere; }
+.mtitle + .text { margin-top: 1px; }
+#addTitle { flex: 0 1 220px; min-width: 140px; }
+.edit input.etitle { width: 100%; box-sizing: border-box; margin-bottom: 6px; font: inherit; padding: 6px 9px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); }
+.acts { display: flex; gap: 4px; margin-left: auto; }
+.acts button { padding: 2px 8px; font-size: 12px; }
+.history { margin: 6px 0 0 14px; border-left: 2px solid var(--line); padding-left: 10px; }
+.history .text { color: var(--muted); }
+mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+.pager { display: flex; align-items: center; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+.pager button.on { border-color: var(--accent); color: var(--accent); }
+.edit textarea { width: 100%; box-sizing: border-box; min-height: 70px; }
+.notice { border-left: 3px solid var(--accent); }
+a.conv { color: var(--accent); text-decoration: none; }
+a.conv:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<header class="studio-bar">
+  <span class="brand" id="brand">Rampart Studio</span>
+  <nav class="apps" aria-label="Rampart Studio"><a href="/chat/">Chat</a><a href="/studio/" id="imagesnav" hidden>Images</a><a href="/models/" id="modelsnav" hidden>Models</a><a class="on" href="/memory/">Memory</a></nav>
+  <span class="grow"></span>
+  <span class="who" id="who"></span>
+  <a class="bar-btn" href="/apps/auth/logout">Sign out</a>
+  <button class="theme-toggle" type="button"></button>
+</header>
+<div class="wrap">
+  <p id="off" class="card notice" hidden></p>
+  <div id="page" hidden>
+    <p class="note" id="stats"></p>
+    <div class="tabs"><button type="button" id="tabMem" class="on">Saved memories</button><button type="button" id="tabConv">Past conversations</button></div>
+
+    <section id="memSec">
+      <div class="card">
+        <div class="row bar">
+          <input type="search" id="q" placeholder="Search your memories" aria-label="Search your memories">
+          <select id="kind" aria-label="Kind"><option value="">All kinds</option></select>
+          <select id="source" aria-label="Where from"><option value="">From anywhere</option><option value="chat">Saved in a chat</option>
+            <option value="app">From another app</option><option value="settings">Added here</option></select>
+          <select id="sort" aria-label="Order"><option value="best">Best match first</option><option value="new">Newest first</option></select>
+        </div>
+        <div class="row bar" style="margin-top: 8px">
+          <input type="text" id="addTitle" placeholder="Title (optional)" aria-label="Title of the new memory" maxlength="60">
+          <input type="text" id="addText" placeholder='Add a memory, e.g. "Prefers metric units"' aria-label="Add a memory">
+          <select id="addKind" aria-label="Kind of the new memory"></select>
+          <button type="button" id="addBtn">Add</button>
+        </div>
+        <div class="card" id="addRelated" style="margin-top: 8px; padding: 0; border: 0"></div>
+        <div class="list" id="memList"></div>
+        <div class="pager" id="memPager"></div>
+      </div>
+    </section>
+
+    <section id="convSec" hidden>
+      <div class="card">
+        <div class="row bar">
+          <input type="search" id="cq" placeholder="Search your past conversations" aria-label="Search your past conversations">
+        </div>
+        <p class="note" id="convNote"></p>
+        <div class="list" id="convList"></div>
+        <div class="pager" id="convPager"></div>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var API = "/apps/memory/", me = null, PER = 20;
+  var memState = { q: "", kind: "", source: "", sort: "best", page: 1 }, convState = { q: "", page: 1 };
+  var editing = null, opened = {}, memReq = 0, convReq = 0;     /* the latest request of each list: older answers are ignored */
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function button(label, cls, fn, title) { var b = el("button", cls, label); b.type = "button"; if (title) b.title = title; b.addEventListener("click", fn); return b; }
+  function answer(r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (r.status === 401 || r.status === 403) { location.href = "/apps/auth/login?returnTo=" + encodeURIComponent(location.pathname); throw new Error("signed out"); }
+      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+      return j;
+    });
+  }
+  function get(path) { return fetch(API + path, { credentials: "same-origin" }).then(answer); }
+  function post(path, body) {
+    return fetch(API + path, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": me ? me.csrf : "" }, body: JSON.stringify(body || {}) }).then(answer);
+  }
+  function fail(e) { if (e.message !== "signed out") alert(e.message || e); }
+  function qs(o) { return Object.keys(o).filter(function (k) { return o[k] !== "" && o[k] !== null && o[k] !== undefined; })
+                     .map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(o[k]); }).join("&"); }
+
+  /* a date: "14:05" today, "Dec 20, 14:05" this year, else with the year */
+  function when(ms) {
+    if (!ms) return "";
+    var d = new Date(ms), now = new Date(), t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === now.toDateString()) return t;
+    var o = { month: "short", day: "numeric" };
+    if (d.getFullYear() !== now.getFullYear()) o.year = "numeric";
+    return d.toLocaleDateString([], o) + ", " + t;
+  }
+
+  /* text with the search's words marked (built from text nodes: nothing in it is read as HTML) */
+  function marked(text, q) {
+    var box = el("div", "text"), words = String(q || "").toLowerCase().match(/[\p{L}\p{N}_$%@.\-]{2,}/gu) || [];
+    words = words.map(function (w) { return w.replace(/[.\-]+$/, ""); }).filter(function (w) { return w.length > 1; });
+    if (!words.length) { box.textContent = text; return box; }
+    var re = new RegExp("(" + words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("|") + ")", "gi");
+    String(text).split(re).forEach(function (part, i) {
+      if (i % 2) box.appendChild(el("mark", "", part)); else if (part) box.appendChild(document.createTextNode(part));
+    });
+    return box;
+  }
+
+  function pager(box, r, go) {
+    box.textContent = "";
+    if (!r.total) return;
+    var pages = Math.max(1, Math.ceil(r.total / r.per)), first = (r.page - 1) * r.per + 1, last = Math.min(r.total, r.page * r.per);
+    box.appendChild(el("span", "note", first + "–" + last + " of " + r.total));
+    if (pages < 2) return;
+    box.appendChild(el("span", "grow"));
+    var prev = button("‹ Previous", "", function () { go(r.page - 1); }); prev.disabled = r.page <= 1; box.appendChild(prev);
+    var from = Math.max(1, Math.min(r.page - 3, pages - 6)), to = Math.min(pages, from + 6);
+    for (var p = from; p <= to; p++) (function (p) {
+      box.appendChild(button(String(p), p === r.page ? "on" : "", function () { go(p); }));
+    })(p);
+    var next = button("Next ›", "", function () { go(r.page + 1); }); next.disabled = r.page >= pages; box.appendChild(next);
+  }
+
+  function chatLink(conv, title) {
+    var a = el("a", "conv", title || "the chat");
+    a.href = "/chat/?conv=" + encodeURIComponent(conv);
+    a.title = "Open this chat";
+    return a;
+  }
+
+  /* ---------- saved memories ---------- */
+
+  function loadMem() {
+    var box = $("memList"), my = ++memReq;
+    $("sort").disabled = !memState.q;
+    return get("memories.json?" + qs({ q: memState.q, kind: memState.kind, source: memState.source, sort: memState.q ? memState.sort : "new",
+                                       page: memState.page, per: PER })).then(function (r) {
+      if (my !== memReq) return;
+      if (r.items.length === 0 && r.page > 1) { memState.page = Math.max(1, Math.ceil(r.total / r.per)); return loadMem(); }
+      box.textContent = "";
+      if (!r.items.length) box.appendChild(el("p", "note", memState.q || memState.kind || memState.source ? "No memory matches." :
+        "Nothing saved yet. Ask the assistant to remember something, or add a memory above."));
+      r.items.forEach(function (m) { box.appendChild(memItem(m)); });
+      pager($("memPager"), r, function (p) { memState.page = p; loadMem(); window.scrollTo(0, 0); });
+    }).catch(function (e) { if (my !== memReq) return; box.textContent = ""; box.appendChild(el("p", "note", e.message)); });
+  }
+
+  function kindSelect(v) {
+    var s = el("select");
+    me.kinds.forEach(function (k) { s.appendChild(new Option(k.charAt(0).toUpperCase() + k.slice(1), k)); });
+    s.value = v || "preference";
+    return s;
+  }
+
+  /* a memory's title, when one was written with it (else nothing: its first words, which the index uses, would repeat the text) */
+  function titleEl(m, q) {
+    if (!m.title) return document.createTextNode("");
+    var t = marked(m.title, q);
+    t.className = "mtitle";
+    return t;
+  }
+
+  function memItem(m) {
+    var it = el("div", "item" + (m.pinned ? " pinned" : ""));
+    var head = el("div", "head");
+    head.appendChild(el("span", "kind", m.kind));
+    if (m.pinned) head.appendChild(el("span", "", "★ pinned"));
+    var saved = el("span", "", "saved " + when(m.created));
+    saved.title = new Date(m.created).toLocaleString();
+    head.appendChild(saved);
+    if (m.updated && m.updated - m.created > 60000) {
+      var ch = el("span", "", "changed " + when(m.updated)); ch.title = new Date(m.updated).toLocaleString(); head.appendChild(ch);
+    }
+    if (m.from) {
+      var f = el("span", "");
+      if (m.conv && /^chat: /.test(m.from)) { f.appendChild(document.createTextNode("from ")); f.appendChild(chatLink(m.conv, m.from.slice(6))); }
+      else f.textContent = m.from;
+      head.appendChild(f);
+    }
+    var acts = el("span", "acts");
+    acts.appendChild(button(m.pinned ? "Unpin" : "Pin", "", function () {
+      post("save.json", { id: m.id, pinned: !m.pinned }).then(loadMem, fail);
+    }, m.pinned ? "Stop always giving this to the assistant" : "Always give this to the assistant, at the start of every chat"));
+    acts.appendChild(button("Edit", "", function () { editing = m.id; loadMem(); }));
+    if (m.versions) acts.appendChild(button("History (" + m.versions + ")", "", function () {
+      opened[m.id] = !opened[m.id]; loadMem(); }, "Earlier versions of this memory"));
+    acts.appendChild(button("Forget", "", function () {
+      if (confirm("Forget this memory" + (m.versions ? " and its earlier versions" : "") + "?\n\n" + m.text))
+        post("forget.json", { id: m.id }).then(function () { loadMem(); loadStats(); }, fail);
+    }));
+    head.appendChild(acts);
+    it.appendChild(head);
+    if (editing === m.id) {
+      var ed = el("div", "edit"), ti = el("input", "etitle"), ta = el("textarea"), ks = kindSelect(m.kind), bar = el("div", "row");
+      ti.type = "text"; ti.maxLength = 60; ti.value = m.title || ""; ti.placeholder = m.heading ? "Title (now: " + m.heading + ")" : "Title";
+      ti.setAttribute("aria-label", "Title");
+      ta.value = m.text;
+      ed.appendChild(ti);
+      ed.appendChild(ta);
+      bar.appendChild(ks);
+      bar.appendChild(button("Save", "primary", function () {
+        if (!ta.value.trim()) return;
+        post("save.json", { id: m.id, title: ti.value.trim(), text: ta.value.trim(), kind: ks.value }).then(function () { editing = null; loadMem(); }, fail);
+      }));
+      bar.appendChild(button("Cancel", "", function () { editing = null; loadMem(); }));
+      ed.appendChild(bar);
+      it.appendChild(ed);
+      setTimeout(function () { ta.focus(); }, 0);
+    } else { it.appendChild(titleEl(m, memState.q)); it.appendChild(marked(m.text, memState.q)); }
+    if (opened[m.id]) {
+      var h = el("div", "history");
+      h.appendChild(el("p", "note", "Reading…"));
+      it.appendChild(h);
+      get("versions.json?id=" + encodeURIComponent(m.id)).then(function (r) {
+        h.textContent = "";
+        r.versions.forEach(function (v) {
+          var vh = el("div", "head");
+          vh.appendChild(el("span", "kind", v.kind));
+          vh.appendChild(el("span", "", "written " + when(v.updated) + (v.from ? ", " + v.from : "")));
+          h.appendChild(vh);
+          h.appendChild(titleEl(v, ""));
+          h.appendChild(el("div", "text", v.text));
+        });
+      }, function (e) { h.textContent = e.message; });
+    }
+    return it;
+  }
+
+  /* a new memory; like saved ones (they may say the same or the opposite), the person decides: replace one, keep both, or not */
+  function addMemory(extra) {
+    var t = $("addText").value.trim(), kind = $("addKind").value, box = $("addRelated");
+    if (!t) return;
+    var b = { title: $("addTitle").value.trim(), text: t, kind: kind };
+    for (var k in extra || {}) b[k] = extra[k];
+    post("save.json", b).then(function (r) {
+      box.textContent = "";
+      if (r.related) {
+        box.appendChild(el("p", "note", "Like memories saved already. Read them: one may say the same thing, or the opposite."));
+        r.related.forEach(function (m) {
+          var row = el("div", "item"), head = el("div", "head");
+          head.appendChild(el("span", "kind", m.kind));
+          head.appendChild(el("span", "", "saved " + when(m.updated)));
+          var acts = el("span", "acts");
+          acts.appendChild(button("Replace this one", "", function () { addMemory({ replaces: m.id }); },
+            "The new memory replaces this one (kept in its history)"));
+          head.appendChild(acts);
+          row.appendChild(head); row.appendChild(titleEl(m, "")); row.appendChild(el("div", "text", m.text));
+          box.appendChild(row);
+        });
+        var bar = el("div", "row");
+        bar.appendChild(button("Save as a separate memory", "", function () { addMemory({ force: true }); }));
+        bar.appendChild(button("Cancel", "", function () { box.textContent = ""; }));
+        box.appendChild(bar);
+        return;
+      }
+      $("addText").value = ""; $("addTitle").value = ""; memState.page = 1; loadMem(); loadStats();
+    }, fail);
+  }
+
+  /* ---------- past conversations ---------- */
+
+  function loadConv() {
+    var box = $("convList"), note = $("convNote");
+    box.textContent = ""; $("convPager").textContent = "";
+    if (!convState.q) {
+      note.textContent = me.memory.searchConvs ? "Search for words that were said in your chats." :
+        "Your past conversations are not indexed: turn on \"Search my past conversations\" in the chat's Settings (Memory).";
+      return;
+    }
+    note.textContent = "Searching…";
+    var my = ++convReq;
+    get("conversations.json?" + qs({ q: convState.q, page: convState.page, per: PER })).then(function (r) {
+      if (my !== convReq) return;
+      note.textContent = "";
+      if (r.summaries.length) {
+        box.appendChild(el("h3", "note", "Chats whose summary matches"));
+        r.summaries.forEach(function (x) {
+          var it = el("div", "item"), head = el("div", "head");
+          head.appendChild(el("span", "kind", "summary"));
+          head.appendChild(chatLink(x.conv, x.title || "a chat"));
+          head.appendChild(el("span", "", when(x.at)));
+          it.appendChild(head); it.appendChild(marked(x.text, convState.q));
+          box.appendChild(it);
+        });
+        box.appendChild(el("h3", "note", "Exchanges"));
+      }
+      if (!r.items.length) box.appendChild(el("p", "note", r.summaries.length ? "No single exchange matches all of that." : "Nothing matches."));
+      r.items.forEach(function (x) {
+        var it = el("div", "item"), head = el("div", "head");
+        head.appendChild(chatLink(x.conv, x.title || "a chat"));
+        head.appendChild(el("span", "", when(x.at)));
+        head.appendChild(el("span", "", "exchange " + (x.rnd + 1)));
+        it.appendChild(head); it.appendChild(marked(x.text, convState.q));
+        box.appendChild(it);
+      });
+      pager($("convPager"), r, function (p) { convState.page = p; loadConv(); window.scrollTo(0, 0); });
+    }).catch(function (e) { if (my === convReq) note.textContent = e.message; });
+  }
+
+  /* ---------- the page ---------- */
+
+  function loadStats() {
+    return get("me.json").then(function (m) {
+      me = m;
+      var s = m.stats || { memories: 0, conversations: 0 };
+      $("stats").textContent = s.memories + (s.memories === 1 ? " memory" : " memories") + " saved; " +
+        s.conversations + (s.conversations === 1 ? " conversation" : " conversations") + " searchable.";
+    });
+  }
+
+  function tab(which) {
+    $("tabMem").className = which === "mem" ? "on" : "";
+    $("tabConv").className = which === "conv" ? "on" : "";
+    $("memSec").hidden = which !== "mem";
+    $("convSec").hidden = which !== "conv";
+    try { localStorage.setItem("studio-memory-tab", which); } catch (e) {}
+    if (which === "conv") { loadConv(); $("cq").focus(); }
+  }
+
+  var timer = null;
+  function later(fn) { clearTimeout(timer); timer = setTimeout(fn, 300); }
+
+  function wire() {
+    $("q").addEventListener("input", function () { memState.q = this.value.trim(); memState.page = 1; later(loadMem); });
+    $("kind").addEventListener("change", function () { memState.kind = this.value; memState.page = 1; loadMem(); });
+    $("source").addEventListener("change", function () { memState.source = this.value; memState.page = 1; loadMem(); });
+    $("sort").addEventListener("change", function () { memState.sort = this.value; memState.page = 1; loadMem(); });
+    $("addBtn").addEventListener("click", function () { addMemory(); });
+    $("addText").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addMemory(); } });
+    $("addTitle").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); $("addText").focus(); } });
+    $("addText").addEventListener("input", function () { $("addRelated").textContent = ""; });
+    $("cq").addEventListener("input", function () { convState.q = this.value.trim(); convState.page = 1; later(loadConv); });
+    $("tabMem").addEventListener("click", function () { tab("mem"); });
+    $("tabConv").addEventListener("click", function () { tab("conv"); });
+  }
+
+  /* the bar's other apps, as the chat page shows them */
+  fetch("/apps/chat/me.json", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : {}; }).then(function (c) {
+    $("imagesnav").hidden = !c.images; $("modelsnav").hidden = !c.models;
+  }).catch(function () {});
+
+  loadStats().then(function () {
+    $("who").textContent = me.user + (me.admin ? " (administrator)" : "");
+    if (!me.offered) { $("off").hidden = false; $("off").textContent = "Memory is turned off on this server (an administrator offers it in the chat's Settings, Administration)."; return; }
+    if (!me.memory.on) { $("off").hidden = false; $("off").textContent = "Memory is off for you: the assistant neither uses nor saves memories. Turn it on in the chat's Settings (Memory). What was saved before is listed below."; }
+    $("page").hidden = false;
+    me.kinds.forEach(function (k) { $("kind").appendChild(new Option(k.charAt(0).toUpperCase() + k.slice(1), k)); });
+    var ks = kindSelect("preference"); ks.id = "addKind"; ks.setAttribute("aria-label", "Kind of the new memory");
+    $("addKind").replaceWith(ks);
+    wire();
+    var t = "mem";
+    try { t = localStorage.getItem("studio-memory-tab") || "mem"; } catch (e) {}
+    loadMem();
+    tab(t === "conv" ? "conv" : "mem");
+  }).catch(fail);
+})();
+</script>
+</body>
+</html>

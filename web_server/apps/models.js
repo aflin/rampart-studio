@@ -22,10 +22,16 @@
      GET  momoecatalog.json          MoMoE's own models for this machine (momoe models)
      POST momoeinstall.json {action: install|update}   install MoMoE into ./momoe, or update it, in the background
      GET  momoeinstall.txt           the install's or update's log
+     POST forgetsettings.json {file} forget a model's saved start settings (the dialog's Reset to defaults)
+
+   Each model's settings from its last successful start are kept in data/llm/settings.json
+   ({file: {engine, name, ctx, parallel, mmproj, draft, ngl, cpuMoe, kv, extra, gpu, momoe, saved}}),
+   given with state.json, so its Start dialog opens with them.
      POST stop.json
      POST enhancer.json  {mode: pup|chat|none, gpu}  who writes the Images page's captions
                                      (studio.conf PROMPT_ENHANCER): pup is loaded (on gpu), else unloaded
      GET  puplog.txt                 the end of pup's llama-server log
+     POST pupdownload.json           download pup's model into weights/ (setup.sh fetches it only for pup)
      POST enginegpu.json {gpu}       the image engine's GPU (studio.conf ENGINE_GPU); it restarts
      POST loadimage.json {model}     the image engine loads (or switches to) that model
      GET  imagelog.txt               the end of the image engine's log
@@ -39,6 +45,7 @@ var llama = require(lib + "studio-llamaserver.js");
 var store = require(lib + "studio-modelstore.js");
 var images = require(lib + "studio-images.js");
 var captions = require(lib + "studio-captions.js");
+var turns = require(lib + "studio-gputurns.js");     /* GPU sharing: the chat model and the image model taking turns */
 var momoe = require(lib + "studio-momoe.js");
 
 function isAdmin(req) {
@@ -63,12 +70,41 @@ function admin(fn, post) {
     };
 }
 
+/* ---- each model's settings from its last start ---- */
+var SETTINGS = serverConf.dataRoot + "/llm/settings.json";
+function savedSettings() {
+    try { return JSON.parse(readFile(SETTINGS, true)); } catch (e) { return {}; }
+}
+function writeSettings(all) {
+    mkdir(serverConf.dataRoot + "/llm");
+    writeFile(SETTINGS + ".tmp", JSON.stringify(all, null, 1));
+    rename(SETTINGS + ".tmp", SETTINGS);
+}
+/* after a start that worked: what it was started with (the running config, less its state) */
+function rememberSettings() {
+    var c = llama.config();
+    if (!c || !c.model) return;
+    var keep = {}, k;
+    ["engine", "name", "ctx", "parallel", "mmproj", "draft", "ngl", "cpuMoe", "kv", "extra", "gpu", "momoe"].forEach(function (f) {
+        if (c[f] !== undefined) keep[f] = c[f];
+    });
+    keep.saved = Date.now();
+    var all = savedSettings();
+    all[c.model] = keep;
+    writeSettings(all);
+}
+function forgetSettings(file) {
+    var all = savedSettings();
+    if (all[file]) { delete all[file]; writeSettings(all); }
+}
+
 function state(req) {
     var st = llama.status(), inst = store.installed();
     return { json: { llm: st, devices: llama.devices(), memory: llama.memory(), installed: inst, downloads: store.jobs(),
                      modelsDir: store.genDir(), scanDirs: store.scanDirs(), image: imageEngine(), gpus: llama.gpus(),
                      enhancer: { mode: captions.mode(), status: captions.status(), pup: llama.pup.status(),
                                  pupInstalled: !!stat(captions.pupModel()) },
+                     saved: savedSettings(), turns: turns.info(),
                      momoe: { available: momoe.available(), version: momoe.version(), installed: momoe.installed(),
                               why: momoe.installed() ? momoe.why() : null, install: momoe.installState() } } };
 }
@@ -122,8 +158,19 @@ function start(req) {
                           ctx: +p.ctx === 0 ? 0 : num(p.ctx, 512, 4194304, llama.CTX_DEFAULT), parallel: num(p.parallel, 1, 64, 1),
                           ngl: ngl, cpuMoe: cpuMoe, kv: kv, extra: extra, gpu: gpu });
     if (r.error) return fail(r.error);
+    rememberSettings();
+    pupAside();
     r.imageUnloaded = makeRoom(gpu || llama.gpus().web);
     return { json: r };
+}
+
+/* a model MoMoE always drafts with a draft layer of its own (its --draft option does not apply: "Strata's engine
+   always drafts a listed model", e.g. Swift's MTP layer made at setup), when no draft file was chosen: the
+   draft's kind ("mtp"), shown with the running model; else null */
+function alwaysDrafts(o, draft) {
+    if (draft || !o || o.applies !== false || !/always drafts/i.test(o.why || "")) return null;
+    var k = String(o.draft_kind || "mtp");
+    return /^[a-z0-9-]{1,20}$/.test(k) ? k : "mtp";
 }
 
 /* the MoMoE flags Studio sets itself, never taken from the page */
@@ -167,8 +214,10 @@ function startMomoe(p, it, file, mmproj, draft, gpu) {
     }
     var ctx = got["--context"] ? +got["--context"] : null;
     var r = llama.start({ engine: "momoe", name: String(p.name || it.name).slice(0, 80), model: file, mmproj: mmproj, draft: draft,
-                          gpu: gpu, momoe: got, ctx: ctx });
+                          gpu: gpu, momoe: got, ctx: ctx, drafting: alwaysDrafts(byFlag["--draft"], draft) });
     if (r.error) return fail(r.error);
+    rememberSettings();
+    pupAside();
     r.imageUnloaded = makeRoom(gpu || llama.gpus().web);
     return { json: r };
 }
@@ -207,6 +256,26 @@ function validGpu(g) {
     return g === "" || /^\d+(,\d+)*$/.test(g) ? g : null;
 }
 
+/* the GPU now shared by the chat model and the image model (lib/studio-gputurns.js): pup is not used; it
+   stops as if with Rampart Studio, so that it starts again with it once the GPU is no longer shared */
+function pupAside() {
+    if (turns.info().active && llama.pup.status().running) llama.pup.stop({ keep: true });
+}
+
+/* GPU sharing (lib/studio-gputurns.js): {mode: auto|on|off, nvidiaGB, macGB}, saved in studio.conf.  Taking turns,
+   pup is not used (the chat model writes the captions): unloaded if it was loaded on the shared GPU */
+function setTurns(req) {
+    var p = body(req), mode = String(p.mode || "");
+    if (!/^(auto|on|off)$/.test(mode)) return fail("mode: auto, on or off");
+    var nv = num(p.nvidiaGB, 4, 1024, 24), mac = num(p.macGB, 4, 1024, 32);
+    llama.confSet("GPU_TURNS", mode, "the chat model and the image model taking turns on one GPU: auto, on or off (the Models page)");
+    llama.confSet("GPU_TURNS_NVIDIA_GB", nv, "GPU_TURNS=auto: take turns on one NVIDIA GPU of at most this many GiB");
+    llama.confSet("GPU_TURNS_MAC_GB", mac, "GPU_TURNS=auto: take turns on a Mac (unified memory) of at most this many GiB");
+    pupAside();
+    var err = turns.unpark();              /* keeping both now: the chat model back, if an image had parked it */
+    return err ? fail("Saved, but the chat model did not start again: " + err) : { json: { ok: true, turns: turns.info() } };
+}
+
 /* who writes the captions: pup loaded (on gpu), or the chat model or nobody (pup unloaded) */
 function enhancer(req) {
     var p = body(req), mode = String(p.mode || "");
@@ -215,8 +284,9 @@ function enhancer(req) {
     if (gpu === null) return fail("gpu: GPU numbers, like 0 or 0,1");
     llama.confSet("PROMPT_ENHANCER", mode, "who writes the Images page's enhanced captions: pup, chat or none (the Models page)");
     var out = { ok: true, mode: mode };
-    if (mode === "pup") {
-        if (!stat(captions.pupModel())) return fail("pup's model is not installed (" + captions.pupModel() + "); run ./setup.sh");
+    if (mode === "pup" && turns.info().active) out.note = "saved; pup is not loaded while the chat model and the image model share the GPU";
+    else if (mode === "pup") {
+        if (!stat(captions.pupModel())) return fail("pup's model is not downloaded yet: Download pup first");
         var r = llama.pup.start(captions.pupConfig(gpu));
         if (r.error) return fail(r.error);
         out.imageUnloaded = makeRoom(gpu || llama.gpus().web);
@@ -232,6 +302,7 @@ function engineGpu(req) {
     llama.confSet("ENGINE_GPU", gpu, "the image engine's GPU (the Models page)");
     var root = process.scriptPath + "/..";
     var pid = llama.launch(root, ["./studio.sh", "engine-restart"], root + "/engine/restart.log");
+    turns.unpark();                        /* on a GPU of its own now: the chat model back, if an image had parked it */
     return pid ? { json: { ok: true, gpu: gpu } } : fail("could not restart the image engine");
 }
 
@@ -256,6 +327,7 @@ function makeRoom(gpu) {
 
 module.exports = {
     "/state.json":    admin(state),
+    "/turns.json":    admin(setTurns, true),
     "/catalog.json":  admin(function () { return { json: store.catalog() }; }),
     "/search.json":   admin(function (req) { return { json: { results: store.search(req.params.q) } }; }),
     "/repo.json":     admin(function (req) { return { json: store.repo(req.params.repo) }; }),
@@ -267,9 +339,11 @@ module.exports = {
         var c = llama.config(), file = String(body(req).file || "");
         store.remove(file, c && llama.status().running ? c.model : null);
         if (!stat(file)) momoe.remove(file);          /* what MoMoE prepared for it (never the model's files) */
+        if (!store.installed().models.some(function (m) { return m.file === file; })) forgetSettings(file);   /* off the list */
         return { json: { ok: true } };
     }, true),
     "/momoe.json":    admin(momoeInfo),
+    "/forgetsettings.json": admin(function (req) { forgetSettings(String(body(req).file || "")); return { json: { ok: true } }; }, true),
     "/momoerun.json": admin(momoeRuns),
     "/momoecatalog.json": admin(function () { return { json: momoe.available() ? momoe.catalog() : { available: false } }; }),
     "/momoeinstall.json": admin(function (req) {
@@ -292,6 +366,11 @@ module.exports = {
     "/enhancer.json": admin(enhancer, true),
     "/enginegpu.json": admin(engineGpu, true),
     "/puplog.txt":    admin(function () { return { txt: llama.pup.logTail(200) }; }),
+    "/pupdownload.json": admin(function () {
+        if (stat(captions.pupModel())) return { json: { ok: true, already: true } };
+        return { json: { id: store.downloadWeights("flux-3-image-klein-pup/flux-3-image-klein-pup-Q4_K_M.gguf",
+                                                   "pup: FLUX 3 Image Klein's prompt upsampler") } };
+    }, true),
     "/loadimage.json": admin(function (req) {         /* load, or switch to, an image model */
         if (!images.available()) return fail("there is no image engine here");
         var name = String(body(req).model || "");

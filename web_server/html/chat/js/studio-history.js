@@ -1,12 +1,17 @@
 /* Where conversations are kept: in this browser (IndexedDB, which has room
    for attached images) or on the server, as the administrator has chosen.
-   Both stores offer list(), load(id), save(conv), remove(id), search(q). */
+   Both stores offer list(), load(id), save(conv), remove(id), search(q).
+
+   With the server's, merged() also keeps incognito chats in this browser, and lists both: each entry
+   says where it is ({where: 'server'|'browser'}). */
 
 var StudioHistory = (function () {
     'use strict';
 
     function meta(c) {
-        return { id: c.id, title: c.title, pinned: !!c.pinned, created: c.created, updated: c.updated };
+        var m = { id: c.id, title: c.title, pinned: !!c.pinned, created: c.created, updated: c.updated };
+        if (c.incognito) m.incognito = true;
+        return m;
     }
 
     function matches(c, q) {
@@ -97,6 +102,42 @@ var StudioHistory = (function () {
         };
     }
 
+    /* the server's store, with this browser's for incognito chats (and any chats left here from when they
+       were kept in the browser): one list, newest first; a chat is saved, loaded and removed where it is */
+    function merged(server, browser) {
+        var where = {};             /* id -> 'server' | 'browser', from the last list */
+        function mark(l, w) { return (l || []).map(function (m) { where[m.id] = w; m.where = w; return m; }); }
+        function both(a, b) {
+            return Promise.all([a.then(function (l) { return mark(l, 'server'); }),
+                                b.catch(function () { return []; }).then(function (l) { return mark(l, 'browser'); })])
+                .then(function (r) {
+                    return r[0].concat(r[1]).sort(function (x, y) { return (y.updated || 0) - (x.updated || 0); });
+                });
+        }
+        function inBrowser(c) { return c.incognito || where[c.id] === 'browser'; }
+        return {
+            kind: 'server',
+            persistent: server.persistent,
+            list: function () { return both(server.list(), browser.list()); },
+            search: function (q) { return both(server.search(q), browser.search(q)); },
+            load: function (id) {
+                if (where[id] === 'browser') return browser.load(id);
+                return server.load(id).catch(function () { return browser.load(id); });
+            },
+            save: function (c) {
+                if (inBrowser(c)) { where[c.id] = 'browser'; return browser.save(c); }
+                return server.save(c);
+            },
+            remove: function (id) {
+                var w = where[id];
+                delete where[id];
+                return w === 'browser' ? browser.remove(id) : server.remove(id);
+            },
+            where: function (id) { return where[id] || null; },
+            server: server, browser: browser
+        };
+    }
+
     /* conversations the earlier version of this page left in localStorage */
     function importOld(store) {
         var done = Promise.resolve();
@@ -126,5 +167,5 @@ var StudioHistory = (function () {
         return done;
     }
 
-    return { local: local, remote: remote, importOld: importOld };
+    return { local: local, remote: remote, merged: merged, importOld: importOld };
 })();

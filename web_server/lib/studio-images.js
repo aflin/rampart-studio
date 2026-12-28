@@ -188,6 +188,26 @@ function activeModel() {
    the job's size and noised to job.initT (upscales); job.ref: a reference image, resized to
    job.refMp megapixels first (edits). */
 function submit(job, captions) {
+    /* the chat model and the engine taking turns on one GPU (lib/studio-gputurns.js): while the chat model
+       is on it, the job waits ("waiting") for image-turn.js, which parks the chat model once no chat answer
+       is being written, then sends it here */
+    var turns = require(process.scriptPath + "/lib/studio-gputurns.js");
+    if (turns.active() && turns.chatOnGpu()) {
+        job.state = "waiting";
+        job.pending = captions;
+        saveJob(job);
+        turns.imageWaiting(job.id);
+        var llama = require(process.scriptPath + "/lib/studio-llamaserver.js");
+        var pid = llama.launch(process.scriptPath, ["env", "RIS_DATA_ROOT=" + serverConf.dataRoot, process.installPath + "/bin/rampart",
+                                                    process.scriptPath + "/image-turn.js", job.id], serverConf.dataRoot + "/turns/image-turn.out");
+        if (!pid) { turns.imageDone(job.id); return "could not start the image's turn on the GPU"; }
+        return;
+    }
+    return submitNow(job, captions);
+}
+
+/* send the job to the engine now (submit() decides when) */
+function submitNow(job, captions) {
     var n = job.kind === "preview" ? PREVIEW_COUNT : 1, images = [];
     for (var i = 0; i < n; i++)
         images.push({prompt: captions[Math.min(i, captions.length - 1)], seed: job.seed + i});
@@ -228,6 +248,13 @@ function fail(job, msg) {
 /* the job brought up to date from the engine: the record (done, error), or for one in progress
    {id, state, ahead, loading}; {error} when the engine cannot be asked */
 function refresh(job) {
+    /* waiting for its turn on the GPU: image-turn.js sends it on and saves it, so read it again */
+    if (job.state === "waiting") {
+        var now = loadJob(job.id);
+        if (!now) return job;
+        for (var k in now) job[k] = now[k];
+        if (job.state === "waiting") return job;
+    }
     if (job.state === "done" || job.state === "error" || job.state === "enhancing") return job;
     var res = curl.fetch(ENGINE + "/status?id=" + job.id, {maxTime: 10});
     if (res.status === 404) {
@@ -358,7 +385,7 @@ module.exports = {
     removeJob: removeJob, jobFiles: jobFiles, isImageName: isImageName, removeImages: removeImages,
     allJobs: allJobs, legacyOwner: legacyOwner, ownerOf: ownerOf, isAdmin: isAdmin, mayAccess: mayAccess,
     engineError: engineError, ENGINE_DOWN: ENGINE_DOWN, modelName: modelName, engineInfo: engineInfo,
-    activeModel: activeModel, submit: submit, fail: fail, refresh: refresh, cancelJob: cancelJob,
+    activeModel: activeModel, submit: submit, submitNow: submitNow, fail: fail, refresh: refresh, cancelJob: cancelJob,
     importImage: importImage, createImage: createImage, createEdit: createEdit, imageUrl: imageUrl,
     available: available
 };

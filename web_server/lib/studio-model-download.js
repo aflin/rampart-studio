@@ -69,6 +69,12 @@ try {
         files.draft = { file: models.draftGet(src, dopts), kind: job.draft.kind };
     }
     job.files = files;
+    if (job.kind === "weights") {               /* one of Studio's own weights files: not a chat model */
+        job.state = "done";
+        job.finished = Date.now();
+        save();
+        process.exit(0);
+    }
     job.state = "done";
     /* the manifest: this model, with its projector and draft */
     var man = {};

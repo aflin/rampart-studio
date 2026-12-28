@@ -25,7 +25,11 @@ var PUP_MODEL = "flux-3-image-klein-pup/flux-3-image-klein-pup-Q4_K_M.gguf";
 
 function mode() {
     var m = llama.confValue("PROMPT_ENHANCER") || process.env.RIS_PROMPT_ENHANCER || "pup";
-    return /^(pup|chat|none)$/.test(m) ? m : "pup";
+    m = /^(pup|chat|none)$/.test(m) ? m : "pup";
+    /* the chat model and the engine taking turns on one GPU (studio-gputurns.js): no third model, the chat
+       model writes them */
+    if (m === "pup" && require(lib + "studio-gputurns.js").active()) m = "chat";
+    return m;
 }
 
 /* pup's model file (installed with the weights) */
@@ -56,6 +60,8 @@ function status() {
     if (m === "none") return { mode: m, ready: false, why: "Prompt enhancement is turned off here (the Models page, or studio.conf PROMPT_ENHANCER)." };
     var st = server(m).status();
     if (st.state === "ready") return { mode: m, ready: true, why: "" };
+    /* parked for images: it comes back to write them (caption-job.js) */
+    if (m === "chat" && st.parked) return { mode: m, ready: true, why: "" };
     var who = m === "pup" ? "the prompt enhancer (FLUX's prompt upsampler)" : "the chat model Rampart Studio runs";
     return { mode: m, ready: false, why: st.state === "loading" ? "Prompt enhancement is loading (" + who + "); try again shortly." :
              "Prompt enhancement uses " + who + ", which is not running (an administrator starts it on the Models page)." };

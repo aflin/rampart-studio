@@ -475,7 +475,7 @@ fi
 # The first rampart of at least MIN_RAMPART from: $RAMPART, the one setup.sh chose before
 # (studio.conf), ./rampart, the PATH, ~/.rampart and /usr/local/rampart.  With none,
 # install one for Rampart Studio alone into ./rampart.  Its modules come from its own tree.
-MIN_RAMPART=0.7.8
+MIN_RAMPART=0.8.1      # 0.8.1: rampart-sql's helper no longer holds the server's client connections open (chat memory)
 RAMPART_INSTALLER=${RAMPART_INSTALLER:-https://get.rampart.dev/}
 rampart_version() { "$1" --version 2>/dev/null | awk '$1 == "version:" { print $2; exit }'; }
 
@@ -514,12 +514,24 @@ if [ $OWN_RAMPART = 1 ]; then
     [ -z "$RAMPART_SET" ] || die "--own-rampart and RAMPART= cannot be used together"
     candidates=("$ROOT/rampart/bin/rampart")
 fi
+upgradable=
 for r in "${candidates[@]}"; do
     [ -n "$r" ] && [ -x "$r" ] || continue
     v=$(rampart_version "$r")
     if [ -n "$v" ] && ver_ge "$v" "$MIN_RAMPART"; then RAMPART=$r; break; fi
     rejected+="  $r: version ${v:-unknown}"$'\n'
+    # a 0.8.x older than MIN_RAMPART is updated in place (rampart --upgrade), not replaced by a second rampart here
+    case $v in 0.8.*) [ -z "$upgradable" ] && upgradable=$r ;; esac
 done
+if [ -z "$RAMPART" ] && [ -n "$upgradable" ] && [ $OWN_RAMPART = 0 ]; then
+    cat >&2 <<EOF
+setup: Rampart Studio needs rampart $MIN_RAMPART or newer; $upgradable is $(rampart_version "$upgradable").
+       Upgrade it, then run ./setup.sh again:
+           $upgradable --upgrade          (with sudo if you cannot write to it)
+       (or have setup.sh install a rampart of its own in ./rampart: ./setup.sh --own-rampart)
+EOF
+    exit 1
+fi
 [ -n "$RAMPART_SET" ] && [ "$RAMPART" != "$RAMPART_SET" ] && die "RAMPART=$RAMPART_SET is not rampart $MIN_RAMPART or newer"
 if [ -z "$RAMPART" ]; then
     [ -n "$rejected" ] && printf 'rampart older than %s, not used:\n%s' "$MIN_RAMPART" "$rejected"
@@ -697,10 +709,17 @@ fetch() {   # sha256 size dest sources...
     return 1
 }
 
-# a manifest file this install needs: in a group it uses, and Klein's own files only with Klein
+# a manifest file this install needs: in a group it uses, and Klein's own files only with Klein.
+# pup's model (5.6 GB) only when pup writes the captions (PROMPT_ENHANCER=pup), or when it is here
+# already (then it is kept and checked); its system prompt always (the chat mode uses it too).  The
+# Models page downloads pup's model when an administrator switches to pup later.
 wanted() {   # group dest
     [[ $1 != \#* && $groups == *" $1 "* ]] || return 1
-    case $2 in flux-3-image-klein-pup/*) return 0 ;; flux-3-image-klein*) [[ ,$models, == *,klein,* ]] ;; esac
+    case $2 in
+        flux-3-image-klein-pup/*.gguf) [ "$enh" = pup ] || [ -e "weights/$2" ] ;;
+        flux-3-image-klein-pup/*) return 0 ;;
+        flux-3-image-klein*) [[ ,$models, == *,klein,* ]] ;;
+    esac
 }
 
 if [ $WEIGHTS = 1 ]; then
@@ -713,6 +732,8 @@ if [ $WEIGHTS = 1 ]; then
         present "$size" "$dest" || total=$((total + size))
     done < weights.manifest
     say "Weights -> weights/ ($((total / 1073741824)) GB to download)"
+    [ "$enh" != pup ] && [ ! -e weights/flux-3-image-klein-pup/flux-3-image-klein-pup-Q4_K_M.gguf ] && \
+        echo "  (not pup's model, 5.6 GB: the prompt enhancer is $enh; switching to pup on the Models page downloads it)"
     if [ $total -gt 0 ]; then
         free=$(df -Pk weights | awk 'NR == 2 {print $4 * 1024}')
         [ "$free" -gt $((total + 1073741824)) ] || die "not enough disk space in weights/ (need $((total / 1073741824)) GB)"

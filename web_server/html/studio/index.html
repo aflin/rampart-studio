@@ -148,7 +148,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
 <body>
 <header class="studio-bar">
   <span class="brand">Rampart Studio</span>
-  <nav class="apps" aria-label="Rampart Studio"><a href="/chat/">Chat</a><a class="on" href="/studio/">Images</a><a href="/models/" id="modelsNav" hidden>Models</a></nav>
+  <nav class="apps" aria-label="Rampart Studio"><a href="/chat/">Chat</a><a class="on" href="/studio/">Images</a><a href="/models/" id="modelsNav" hidden>Models</a><a href="/memory/" id="memoryNav" hidden>Memory</a></nav>
   <span class="bar-sub" id="modelName"></span>
   <span class="grow"></span>
   <span class="who" id="who"></span>
@@ -498,6 +498,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
           if (!running) { running = true; started = Date.now(); label.textContent = "Generating…"; }
         }
         else if (s.state === "enhancing") label.textContent = "Enhancing prompt…";
+        else if (s.state === "waiting") label.textContent = "Waiting for the GPU (the chat model is stepping aside)…";
         else if (s.loading) label.textContent = "Loading " + s.loading + "…";
         else label.textContent = "Queued" + (s.ahead ? " (" + s.ahead + " ahead)" : "");
         setTimeout(poll, 700);
@@ -993,6 +994,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     syncEnhance();
     $("who").textContent = me.user + (me.admin ? " (administrator)" : "");
     $("modelsNav").hidden = !me.admin;
+    $("memoryNav").hidden = !me.memory;
     setupSettings();
     setupGalleryView();
     loadModels();

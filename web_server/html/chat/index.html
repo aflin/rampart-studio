@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-okaidia.min.css">
 <link rel="stylesheet" href="/css/studio-theme.css?v=4">
 <script src="/js/studio-theme.js?v=4"></script>
-<link rel="stylesheet" href="css/studio-chat.css?v=5">
+<link rel="stylesheet" href="css/studio-chat.css?v=8">
 <link rel="stylesheet" href="/css/skin.css">
 <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/markdown-it-footnote@4.0.0/dist/markdown-it-footnote.min.js"></script>
@@ -16,15 +16,15 @@
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js" data-manual></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/plugins/autoloader/prism-autoloader.min.js"></script>
-<script src="js/studio-markdown.js?v=4" defer></script>
-<script src="js/studio-history.js?v=4" defer></script>
-<script src="js/studio-app.js?v=5" defer></script>
+<script src="js/studio-markdown.js?v=5" defer></script>
+<script src="js/studio-history.js?v=5" defer></script>
+<script src="js/studio-app.js?v=11" defer></script>
 </head>
 
 <body>
 <header class="studio-bar">
   <span class="brand" id="brand">Chat</span>
-  <nav class="apps" id="appnav" aria-label="Rampart Studio" hidden><a class="on" href="/chat/">Chat</a><a href="/studio/" id="imagesnav">Images</a><a href="/models/" id="modelsnav" hidden>Models</a></nav>
+  <nav class="apps" id="appnav" aria-label="Rampart Studio" hidden><a class="on" href="/chat/">Chat</a><a href="/studio/" id="imagesnav">Images</a><a href="/models/" id="modelsnav" hidden>Models</a><a href="/memory/" id="memorynav" hidden>Memory</a></nav>
   <span class="grow"></span>
   <span class="who" id="username"></span>
   <button id="opensettings" class="bar-btn" type="button">Settings</button>
@@ -60,6 +60,8 @@
 
     <div id="procs" hidden></div>
     <div id="composer">
+      <button id="expandinput" type="button" aria-pressed="false"
+              title="A larger message box: Enter adds a new line, and Send (or Ctrl+Enter) sends"><svg viewBox="0 0 16 10" width="16" height="10" aria-hidden="true"><polyline points="2,8 8,2 14,8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <div id="attachments"></div>
       <textarea id="input" rows="1" placeholder="Send a message" aria-label="Message"></textarea>
       <div class="tools">
@@ -67,6 +69,8 @@
         <button id="websearch" class="toggle" aria-pressed="false">Search</button>
         <button id="codebtn" class="toggle" aria-pressed="false" hidden
                 title="Let the model write and run code (bash, Python, C, rampart, ...) in this chat's own sandbox">Code</button>
+        <button id="memorybtn" class="toggle" aria-pressed="true" hidden
+                title="Memory for this chat: when off, this chat neither uses what is remembered nor adds to it">Memory</button>
         <button id="think" class="toggle" aria-pressed="true">Think</button>
         <select id="effort" aria-label="Reasoning effort"></select>
         <div class="menu-wrap">

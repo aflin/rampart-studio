@@ -120,6 +120,11 @@ function toolName(server, tool) {
 /* the tool list for this turn and, per name, how to run it */
 function collectTools(opts) {
     var defs = [], route = {};
+    if (opts.memory)                    /* the user's memory (lib/studio-memorytools.js) */
+        require(lib + "studio-memorytools.js").definitions(opts.memory).forEach(function (d) {
+            defs.push(d);
+            route[d.function.name] = { memory: true };
+        });
     if (opts.rampartDocs)               /* Rampart's documentation */
         require(lib + "studio-rampartdocs.js").definitions().forEach(function (d) {
             defs.push(d);
@@ -221,6 +226,8 @@ function execute(conn, turn, call, done) {
             function () { return current(conn, turn); }, done);
     if (r.docs)
         return require(lib + "studio-rampartdocs.js").run(args, done);
+    if (r.memory)
+        return require(lib + "studio-memorytools.js").run(turn.memory, name, args, done);
     if (r.web) {
         var res = web.run({ web: true }, call, conn.webCache);
         return done({ content: res.content, summary: res.summary, sources: res.sources,
@@ -248,6 +255,10 @@ function label(turn, call) {
     }
     if (r && r.docs) {
         try { return require(lib + "studio-rampartdocs.js").describe(JSON.parse(call.function.arguments || "{}")); }
+        catch (e) {}
+    }
+    if (r && r.memory) {
+        try { return require(lib + "studio-memorytools.js").describe(call.function.name, JSON.parse(call.function.arguments || "{}")); }
         catch (e) {}
     }
     if (r && r.web) {
@@ -482,7 +493,8 @@ function ask(conn, turn) {
 
 /* conn: {send, llama, vision, mcp:{}, webCache:{}, turn}
    opts: {id, messages, system, params, maxRounds, search, servers, allowed, images, user, sandbox,
-          sandboxApproval, chat, rampartDocs}
+          sandboxApproval, chat, rampartDocs, memory}
+   memory: this turn's memory (studio-memorytools.js forTurn()), or null
    images, sandbox: offer Rampart Studio's image tools, code tools (in chat's sandbox), as user */
 function start(conn, opts) {
     stop(conn);
@@ -492,7 +504,7 @@ function start(conn, opts) {
         user: opts.user, conv: opts.messages, made: [], chatId: opts.chat || null, conn: conn,
         sandboxApproval: opts.sandboxApproval, sandbox: !!(opts.sandbox && opts.user),
         msgs: toMessages(opts.system, opts.messages, conn.vision, !!opts.images),
-        params: opts.params, maxRounds: opts.maxRounds, tools: t.defs, route: t.route,
+        params: opts.params, maxRounds: opts.maxRounds, tools: t.defs, route: t.route, memory: opts.memory || null,
         allowed: {}
     };
     (opts.allowed || []).forEach(function (n) { turn.allowed[n] = true; });

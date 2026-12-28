@@ -127,7 +127,14 @@ dialog.viewer img { max-width: 95vw; max-height: 95vh; }
 .diagram { overflow-x: auto; margin: .8em 0; text-align: center; }
 .diagram-source summary { font-size: 12px; color: var(--muted); }
 
-#composer { max-width: var(--reading-width); width: calc(100% - 24px); margin: 0 auto 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 8px 10px; background: var(--surface); }
+#composer { position: relative; max-width: var(--reading-width); width: calc(100% - 24px); margin: 0 auto 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 8px 10px; background: var(--surface); }
+/* the larger message box's switch: a small chevron centered on the box's top edge (up: larger; down: back) */
+#expandinput { position: absolute; top: -11px; left: 50%; transform: translateX(-50%); width: 34px; height: 20px; padding: 0;
+               display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 10px;
+               background: var(--surface); color: var(--muted); cursor: pointer; }
+#expandinput:hover, #expandinput:focus-visible { color: var(--accent); border-color: var(--accent); }
+#expandinput[aria-pressed="true"] svg { transform: rotate(180deg); }
+#composer.big textarea { min-height: 40vh; }
 #composer textarea { width: 100%; border: 0; resize: none; outline: none; padding: 4px; }
 #composer .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #attachments:not(:empty) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
@@ -199,3 +206,31 @@ dialog#settings { width: min(720px, 94vw); max-height: 86vh; padding: 0; border:
     #app.sidebar-open #sidebar { display: flex; }
     #modelname { display: none; }
 }
+
+/* memory and incognito */
+.conv .title .mark { font-size: 10px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted);
+                     border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 6px; }
+.conv.incognito .title { font-style: italic; }
+.conv.incognito .actions { display: flex; }      /* its Delete always shows; the rest on hover, as elsewhere */
+.conv.incognito:not(:hover):not(:focus-within) .actions button:not([title="Delete"]) { display: none; }
+.incognito-note { font-size: 13px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius);
+                  padding: 8px 12px; margin: 8px 0 12px; }
+.side-bottom .incognito-btn { margin: 4px 0 0; padding: 2px 10px; font-size: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+#memorybtn[disabled] { opacity: .5; cursor: default; }
+.mem-filter, .mem-add { display: flex; gap: 6px; margin: 6px 0; }
+.mem-filter input, .mem-add input { flex: 1; min-width: 0; }
+.mem-list { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.mem-list .note { padding: 8px 10px; margin: 0; }
+.mem { padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.mem:last-child { border-bottom: 0; }
+.mem.pinned { background: var(--panel); }
+.mem-head { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.mem-head .spacer { flex: 1; }
+.mem-kind { text-transform: uppercase; letter-spacing: .03em; }
+.mem-text { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mem textarea { width: 100%; box-sizing: border-box; }
+.mem .row { display: flex; gap: 6px; margin-top: 4px; }
+.app-tokens { margin-top: 6px; }
+.token-made { border: 1px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 8px; font-size: 13px; }
+.token-made p { margin: 4px 0; }
+pre.token { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--panel); padding: 6px 8px; border-radius: 6px; margin: 4px 0; }

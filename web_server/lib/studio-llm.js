@@ -122,6 +122,9 @@ function probe(e) {
         var st = require(lib + "studio-llamaserver.js").status();
         if (st.state === "loading") { info.loading = true; info.name = e.label; return info; }
         if (st.state === "failed") { info.error = "it did not start: see the Models page"; return info; }
+        /* parked for images (studio-gputurns.js): offered as usual; a question brings it back first */
+        if (st.parked) { info.parked = true; info.unlisted = true; info.name = e.label;
+                         info.maxTokens = +((st.config || {}).ctx) || 0; return info; }
     }
     var got = request(e, e.engine == "openai" ? e.baseURL + "/models" : root(e) + "/v1/models");
     var list = got.data && (got.data.data || got.data.models);
@@ -189,5 +192,36 @@ function turnClient(e, client) {
     return copy;
 }
 
+/* the models open to user (admin: an administrator), in the menu's order: {id: {entry, kind}}: those in
+   studio-models.js and Rampart Studio's own, the shared ones (all of them for an administrator), and the
+   user's own if they may add models */
+function userModels(user, admin) {
+    var store = require(lib + "studio-store.js"), settings = store.settings();
+    var out = {}, file = fileModels();
+    for (var id in file)
+        if (id != "defaultModel") out[id] = { entry: file[id], kind: "config" };
+    settings.models.forEach(function (d) {
+        if (d.users == "all" || admin)
+            out[d.id] = { entry: entry(d, false), kind: "shared", users: d.users };
+    });
+    if (admin || !!settings.userModels)
+        store.userRec(user).models.forEach(function (d) {
+            out[d.id] = { entry: entry(d, true), kind: "own" };
+        });
+    return out;
+}
+
+/* of models (userModels()), the id asked for if there, else the user's choice, else the administrators'
+   default, else the model Rampart Studio runs, else studio-models.js's default, else the first */
+function modelId(user, models, id) {
+    var store = require(lib + "studio-store.js");
+    var wanted = [id, store.userRec(user).model, store.settings().defaultModel,
+                  models.studio ? "studio" : null, fileModels().defaultModel];
+    for (var i = 0; i < wanted.length; i++)
+        if (wanted[i] && models.hasOwnProperty(wanted[i])) return wanted[i];
+    return Object.keys(models)[0];
+}
+
 module.exports = { fileModels: fileModels, clean: clean, entry: entry, apiUrl: apiUrl,
-                   probe: probe, makeClient: makeClient, turnClient: turnClient };
+                   probe: probe, makeClient: makeClient, turnClient: turnClient,
+                   userModels: userModels, modelId: modelId };

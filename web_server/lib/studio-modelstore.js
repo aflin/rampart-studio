@@ -279,7 +279,8 @@ function installed() {
         out.push({ file: file, name: m.name || k.replace(/\.gguf$/i, ""), quant: m.quant || quantOf(file),
                    bytes: g.bytes, parts: g.parts.length, complete: g.parts.length === g.total, ctxMax: ctxMax(file),
                    meta: ggufInfo(file), sideBytes: sideBytes(m),
-                   repo: m.repo || null, mmproj: m.mmproj || null, draft: m.draft || null, known: !!man[file] });
+                   repo: m.repo || null, mmproj: m.mmproj || null, draft: m.draft || null, known: !!man[file],
+                   momoe: m.momoe || null });
     });
     /* files an administrator added from elsewhere on disk */
     Object.keys(man).forEach(function (file) {
@@ -297,7 +298,8 @@ function installed() {
         }
         out.push({ file: file, name: m.name, quant: m.quant || quantOf(file), bytes: bytes, parts: nparts, complete: true,
                    ctxMax: ctxMax(file), meta: ggufInfo(file), sideBytes: sideBytes(m),
-                   repo: m.repo || null, mmproj: m.mmproj || null, draft: m.draft || null, known: true, added: true });
+                   repo: m.repo || null, mmproj: m.mmproj || null, draft: m.draft || null, known: true, added: true,
+                   momoe: m.momoe || null });
     });
     return { models: out, mmproj: extras.mmproj, draft: extras.draft };
 }
@@ -482,6 +484,25 @@ function momoeFiles(fam, size) {
     return { source: "momoe:" + fam + ":" + size, name: f.title + " " + z.id, files: files };
 }
 
+/* one of Rampart Studio's own weights files (weights.manifest: group sha256 size dest sources...), into
+   weights/ like setup.sh would, as a download of its own (not a chat model: not in the manifest of
+   models).  The Models page uses it for pup's model, which setup.sh fetches only when pup writes the
+   captions.  -> its id */
+function downloadWeights(rel, name) {
+    var root = process.scriptPath + "/..", hit = null;
+    readFile(root + "/weights.manifest", true).split("\n").forEach(function (l) {
+        var f = l.trim().split(/\s+/);
+        if (!hit && f.length >= 5 && f[0].charAt(0) !== "#" && f[0] !== "accept" && f[3] === rel) hit = f;
+    });
+    if (!hit) throw new Error("no such file in weights.manifest: " + rel);
+    var src = hit[4].split("::"), dest = root + "/weights/" + rel;
+    if (!/^[\w.-]+\/[\w.-]+$/.test(src[0]) || !/^[\w.\/-]+$/.test(src[1])) throw new Error("weights.manifest: a source Studio cannot fetch");
+    mkdir(dest.replace(/\/[^\/]*$/, ""));
+    return startJob({ source: "weights:" + rel, name: name || rel, kind: "weights",
+                      files: [{ url: HF + "/" + src[0] + "/resolve/main/" + src[1].split("/").map(encodeURIComponent).join("/"),
+                                dest: dest, sha256: hit[1], bytes: +hit[2], role: "weights" }] });
+}
+
 /* start one: {source: catalog name | org/repo | https URL, name, quant, mmproj: quant|null,
    draft: {kind, quant}|null}, or {momoe: {family, size}} -> its id */
 function download(o) {
@@ -550,6 +571,6 @@ function clear(id) {
 }
 
 module.exports = { catalog: catalog, search: search, repo: repo, installed: installed, addFile: addFile,
-                   remove: remove, download: download, jobs: jobs, cancel: cancel, clear: clear,
+                   remove: remove, download: download, downloadWeights: downloadWeights, jobs: jobs, cancel: cancel, clear: clear,
                    remember: remember, draftKind: draftKind, genDir: genDir, ctxMax: ctxMax,
                    scan: scan, scanDirs: scanDirs, forgetDir: forgetDir, remoteMeta: remoteMeta, ggufInfo: ggufInfo };

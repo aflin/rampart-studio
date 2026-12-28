@@ -44,7 +44,9 @@ module.exports = {
                          csrf: req.userAuth.csrfToken, storage: store.settings().storage,
                          images: images.available(),
                          /* the Models page (Rampart Studio's; not in rampart's chat demo) */
-                         models: req.userAuth.authLevel === 0 && !!stat(process.scriptPath + "/apps/models.js") } };
+                         models: req.userAuth.authLevel === 0 && !!stat(process.scriptPath + "/apps/models.js"),
+                         /* the Memory page: memory offered here and on for this user */
+                         memory: store.settings().memory !== false && store.userRec(req.userAuth.username).memory.on } };
     },
 
     "/conversations.json": function (req) {
@@ -65,7 +67,7 @@ module.exports = {
             sandbox.remove(user, b.remove);         /* the chat's sandbox goes with it */
             return { json: { ok: store.remove(user, b.remove) } };
         }
-        return store.save(user, b.conv) ? { json: { ok: true } } : fail(400, "not a conversation");
+        return store.save(user, b.conv, req.userAuth.authLevel === 0) ? { json: { ok: true } } : fail(400, "not a conversation");
     },
 
     /* a folder of one of this user's chat sandboxes, as a .zip: ?conv=&path= ("" for the whole home) */

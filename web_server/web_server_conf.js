@@ -288,7 +288,9 @@ var serverConf = {
     /* accounts (auth-conf.js): the APIs and the chat need a signed-in user */
     authMod:               true,
     authModConf:           working_directory + '/auth-conf.js',
-    rateLimit:             { "/apps/auth/login": { rate: 20, window: 60, key: "ip" } },
+    rateLimit:             { "/apps/auth/login": { rate: 20, window: 60, key: "ip" },
+                             /* the memory MCP server (apps/mcp.js): token holders only, and no guessing them */
+                             "/apps/mcp/": { rate: 300, window: 60, key: "ip" } },
 
     /* the chat sends attachments with each question; uploads are at most 40 MB */
     maxBodySize:           64 * 1024 * 1024,
@@ -474,6 +476,12 @@ if(module && module.exports){
             if (u.stat(pc.model)) { pc.running = true; llm.pup.saveConfig(pc); }
         }
         parts.forEach(function (x) {
+            /* the chat model and the image model taking turns on one GPU (lib/studio-gputurns.js): no pup */
+            if (x[1] === llm.pup) {
+                var shared = false;
+                try { shared = require(process.scriptPath + "/lib/studio-gputurns.js").info().active; } catch (e) {}
+                if (shared) return u.printf("%s: not used while the chat model and the image model share the GPU\n", x[0]);
+            }
             r = x[1].autostart();
             if (r.error) return u.fprintf(u.stderr, "%s: %s\n", x[0], r.error);
             if (r.skipped) return;

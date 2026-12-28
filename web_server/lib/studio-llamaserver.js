@@ -177,6 +177,7 @@ function make(DIR, defaultPort, other, canMomoe) {
         c.running = true;
         c.started = Date.now();
         delete c.paused;
+        delete c.parked;
         saveConfig(c);
         var p = launch(DIR, args(c), "llama.log");
         if (!p) return { error: "could not start llama-server" };
@@ -200,6 +201,7 @@ function make(DIR, defaultPort, other, canMomoe) {
         c.running = true;
         c.started = Date.now();
         delete c.paused;
+        delete c.parked;
         saveConfig(c);
         return momoe.start(c, defaultPort, launch);
     }
@@ -224,6 +226,21 @@ function make(DIR, defaultPort, other, canMomoe) {
             saveConfig(c);
         }
         return { ok: true };
+    }
+
+    /* stop it for the image engine (lib/studio-gputurns.js: the two take turns on one GPU): it stays set to run
+       ("parked"), and starts again when the chat needs it */
+    function park() {
+        setParked(true);           /* before it stops, which takes a while: a question asked meanwhile waits for it */
+        stop({ keep: true });
+        setParked(true);           /* (stop() marks it paused) */
+        return { ok: true };
+    }
+    function setParked(on) {
+        var c = config();
+        if (!c || !c.running) return;
+        if (on) { c.parked = true; delete c.paused; } else delete c.parked;
+        saveConfig(c);
     }
 
     /* studio.sh start: run it again if it was running when Rampart Studio stopped */
@@ -267,6 +284,7 @@ function make(DIR, defaultPort, other, canMomoe) {
                        momoe: { version: ms.version, phase: ms.phase || null, progress: ms.progress || null, error: ms.error || null } };
             if (ms.props) mo.props = ms.props;
             if (ms.state === "failed" && c.paused) { mo.state = "stopped"; mo.paused = true; }
+            if (ms.state === "failed" && c.parked) { mo.state = "stopped"; mo.parked = true; }
             if (mo.state === "failed") mo.log = ms.log;
             return mo;
         }
@@ -274,8 +292,9 @@ function make(DIR, defaultPort, other, canMomoe) {
         var out = { available: available(), port: w.port, host: w.listen, keyed: !!w.key, defaultPort: defaultPort,
                     pid: p, config: c, running: !!p };
         if (!p) {
-            out.state = c && c.running && !c.paused ? "failed" : "stopped";
+            out.state = c && c.running && !c.paused && !c.parked ? "failed" : "stopped";
             if (c && c.running && c.paused) out.paused = true;     /* starts again with Rampart Studio */
+            if (c && c.running && c.parked) out.parked = true;     /* stopped for the image engine; starts again when needed */
             if (out.state === "failed") out.log = logTail(30);
             return out;
         }
@@ -305,7 +324,7 @@ function make(DIR, defaultPort, other, canMomoe) {
         return p ? [p] : [];
     }
 
-    return { config: config, saveConfig: saveConfig, start: start, stop: stop, autostart: autostart,
+    return { config: config, saveConfig: saveConfig, start: start, stop: stop, park: park, setParked: setParked, autostart: autostart,
              status: status, logTail: logTail, where: where, pid: pid, memPids: memPids, DIR: DIR, PORT: defaultPort };
 }
 
@@ -410,10 +429,33 @@ function procMem(pid, gpuByPid, mac) {
         var f = shell("footprint -p " + pid + " 2>/dev/null").stdout;
         var m = /phys_footprint:\s*([\d.]+)\s*(B|KB|MB|GB|TB)/.exec(f);
         var fp = m ? +m[1] * { B: 1, KB: 1024, MB: 1048576, GB: 1073741824, TB: 1099511627776 }[m[2]] : 0;
-        return { gpu: 0, ram: Math.max(rss, fp) };
+        return { gpu: 0, ram: Math.max(rss, fp), footprint: fp };
     }
     return { gpu: gpuByPid[pid] || 0, ram: rss, file: Math.min(file, rss) };
 }
+/* the bytes of a llama-server's model files (every part of a split model, its projector and draft):
+   on a Mac it maps them and Metal wires them for the GPU, memory that neither ps nor footprint
+   counts for the process (a 29 GB model showed as 4 GB), so the Models page adds them */
+function modelFilesBytes(c) {
+    if (!c || !c.model) return 0;
+    var files = [c.model], sm = /-00001-of-(\d{5})\.gguf$/i.exec(c.model), n = 0;
+    if (sm) for (var i = 2; i <= +sm[1]; i++) files.push(c.model.replace(/-00001-of-(\d{5})\.gguf$/i, "-" + ("0000" + i).slice(-5) + "-of-$1.gguf"));
+    if (c.mmproj) files.push(c.mmproj);
+    if (c.draft && c.draft.file) files.push(c.draft.file);
+    files.forEach(function (f) { var s0 = stat(f); if (s0) n += s0.size; });
+    return n;
+}
+
+/* swap in use: memory overcommitted, which slows everything -> {total, used} bytes */
+function swapUse(mac) {
+    if (mac) {
+        var m = /total = ([\d.]+)M\s+used = ([\d.]+)M/.exec(shell("sysctl -n vm.swapusage 2>/dev/null").stdout);
+        return m ? { total: +m[1] * MiB, used: +m[2] * MiB } : { total: 0, used: 0 };
+    }
+    var mi = shell("cat /proc/meminfo").stdout, kb = function (k) { return (parseInt((new RegExp(k + ":\\s+(\\d+)").exec(mi) || [])[1], 10) || 0) * 1024; };
+    return { total: kb("SwapTotal"), used: Math.max(0, kb("SwapTotal") - kb("SwapFree")) };
+}
+
 function memory() {
     var mac = /darwin/i.test(shell("uname -s").stdout), out = { kind: "cpu", gpu: [], ram: { total: 0, available: 0 }, reserve: 0 };
     var devs = devices(), gpuByPid = {};
@@ -456,7 +498,17 @@ function memory() {
     out.engine = procMem(enginePid, gpuByPid, mac);
     out.llm = { gpu: 0, ram: 0, file: 0 };
     chat.memPids().forEach(function (p) { var x = procMem(p, gpuByPid, mac); out.llm.gpu += x.gpu; out.llm.ram += x.ram; out.llm.file += x.file || 0; });
+    if (mac) {
+        /* llama-server on a Mac: its footprint plus the model files Metal wired (see modelFilesBytes) */
+        var cc = chat.config();
+        if (cc && cc.engine !== "momoe" && chat.pid()) {
+            var fx = procMem(chat.pid(), gpuByPid, mac);
+            out.llm.ram = Math.max(out.llm.ram, (fx.footprint || 0) + modelFilesBytes(cc));
+        }
+    }
     out.pup = procMem(pup.pid(), gpuByPid, mac);
+    if (mac && pup.pid()) out.pup.ram = Math.max(out.pup.ram, (out.pup.footprint || 0) + modelFilesBytes(pup.config()));
+    out.swap = swapUse(mac);
     /* NVIDIA cards of their own: what each part uses on each GPU, and the rest (the desktop, other
        programs), for one memory bar per GPU */
     if (out.kind === "discrete") {
@@ -535,6 +587,7 @@ function chatEntry(sysPrompt) {
 }
 
 module.exports = { memory: memory, launch: launch, available: available, binary: binary, config: config, start: start, stop: stop,
+                   park: chat.park, setParked: chat.setParked,
                    autostart: autostart, status: status, devices: devices, chatEntry: chatEntry, where: where, pid: pid,
                    logTail: logTail, PORT: PORT, PUP_PORT: PUP_PORT, CTX_DEFAULT: CTX_DEFAULT, DIR: DIR,
                    pup: pup, gpus: gpus, confValue: confValue, confSet: confSet };

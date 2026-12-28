@@ -180,9 +180,52 @@ var StudioMarkdown = (function () {
         return md;
     }
 
+    /* ---- tables whose links hold a "|" ----
+       A model copying a page's title into a table ("[HIGHLIGHTS | 12/26/2026](https://...)") often leaves out the
+       backslash Markdown asks for there, so the title is cut in two and the row's last cells are lost.  In a table's row
+       with more cells than its heading, a "|" inside a link or `code` is taken as part of it; every other row, and
+       code blocks, stay as written. */
+
+    function cells(line) {
+        var t = line.replace(/^[\s>]*/, '').trim(), n = 1;
+        for (var i = 0; i < t.length; i++)
+            if (t[i] === '|' && t[i - 1] !== '\\' && i > 0 && i < t.length - 1) n++;
+        return n;
+    }
+
+    var PIPED = /(`+)(?!`).*?[^`]\1(?!`)|\[(?:[^\[\]\\]|\\.|\[[^\[\]]*\])*\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/g;
+
+    function mendRow(line, columns) {
+        if (cells(line) <= columns) return line;
+        var mended = line.replace(PIPED, function (m) { return m.replace(/(^|[^\\])\|/g, '$1\\|').replace(/(^|[^\\])\|/g, '$1\\|'); });
+        return cells(mended) >= columns ? mended : line;
+    }
+
+    function mendTables(text) {
+        if (text.indexOf('|') < 0) return text;
+        var l = text.split('\n'), fence = null;
+        for (var i = 0; i < l.length; i++) {
+            var f = l[i].match(/^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$/);
+            if (fence) {
+                if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null;
+                continue;
+            }
+            if (f) { fence = f[1]; continue; }
+            /* the line under a heading: |---|:--:| */
+            if (!i || l[i].indexOf('|') < 0 || !/^[\s>]*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l[i])) continue;
+            var columns = cells(l[i]);
+            l[i - 1] = mendRow(l[i - 1], columns);
+            while (i + 1 < l.length && l[i + 1].replace(/[\s>]/g, '') && !/^[\s>]*(`{3,}|~{3,})/.test(l[i + 1])) {
+                i++;
+                l[i] = mendRow(l[i], columns);
+            }
+        }
+        return l.join('\n');
+    }
+
     function toHtml(text) {
         if (!setup() || !window.DOMPurify) return '<pre>' + esc(text) + '</pre>';
-        return DOMPurify.sanitize(md.render(String(text)), {
+        return DOMPurify.sanitize(md.render(mendTables(String(text))), {
             ADD_TAGS: ['semantics', 'annotation'],
             ADD_ATTR: ['target', 'encoding'],
             FORBID_TAGS: ['style', 'form'],

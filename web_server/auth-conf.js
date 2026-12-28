@@ -60,6 +60,7 @@ module.exports = {
         "/apps/auth/admin": { level: 0,  redirect: login },
         "/apps/ris/":       { level: 50 },
         "/apps/chat/":      { level: 50 },
+        "/apps/memory/":    { level: 50 },
         "/apps/models/":    { level: 0 },
         "/wsapps/":         { level: 50 }
     }

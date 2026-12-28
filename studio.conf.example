@@ -44,6 +44,11 @@ MODELS=klein           # image models installed: klein, ming or ming,klein (setu
 KEEP_MODELS_LOADED=0   # 1: keep every model loaded once used, for GPUs with room for both (about 24 GB;
                        # on a Mac about 50 GB of memory);
                        # 0: one at a time, the other unloaded when Studio's Model box switches
+GPU_TURNS=auto         # the chat model and the image model taking turns on one GPU (the Models page):
+                       # auto: when they share one NVIDIA GPU of at most GPU_TURNS_NVIDIA_GB GiB, or a Mac of
+                       # at most GPU_TURNS_MAC_GB GiB; on: always; off: keep both loaded
+GPU_TURNS_NVIDIA_GB=24
+GPU_TURNS_MAC_GB=32
 ENGINE_ARGS=           # extra engine options; see: engine/engine.sh help server
                        # (on a Mac: --quantize 4|8|none, Klein's bits, default 8 (Ming-Image's weights
                        # come in 8 bits); --cache-gb GB, default 8, the freed GPU memory MLX keeps for reuse)

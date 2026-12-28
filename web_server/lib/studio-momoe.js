@@ -167,6 +167,20 @@ function serverStatus(fresh) {
     return stCache;
 }
 
+/* how many requests the running server answers at once (its --parallel): what the engine really does, which may be
+   fewer than asked (its GET /metrics has "live": {parallel, running, waiting, slots} only while it takes several) */
+var slCache = null, slAt = 0;
+function slots(s) {
+    if (slCache && Date.now() - slAt < 1500) return slCache;
+    var n = 1;
+    try {
+        var r = require("rampart-curl").fetch("http://127.0.0.1:" + s.port + "/metrics", { "max-time": 2, "connect-timeout": 1 });
+        n = +((JSON.parse(r.text).live || {}).parallel) || 1;
+    } catch (e) {}
+    slAt = Date.now();
+    return (slCache = n);
+}
+
 /* the config name for a model file: studio-<its name> */
 function configName(file) {
     var b = String(file).split("/").pop().replace(/-\d{5}-of-\d{5}\.gguf$/i, "").replace(/\.gguf$/i, "");
@@ -287,7 +301,7 @@ function status(c) {
         out.pid = s.pid;
         out.state = s.ready ? "ready" : "loading";
         if (!s.ready) out.phase = s.state || "loading";
-        out.props = { ctx: s.max_context, slots: 1, vision: !!s.images, model: s.model };
+        out.props = { ctx: s.max_context, slots: s.ready ? slots(s) : 1, vision: !!s.images, model: s.model };
         out.vram = s.vram_by_process || [];
         return out;
     }

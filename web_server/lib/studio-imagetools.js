@@ -113,7 +113,24 @@ function editSource(turn) {
 
 /* run one call: done({content, summary, status, gallery}); alive() is false once the turn was
    stopped, and the job is then canceled */
-function run(turn, name, args, alive, done) {
+function run(turn, name, args, alive, done0) {
+    /* the chat model taking turns with the engine on one GPU (studio-gputurns.js): this answer lets go of it
+       while the image is made (or the image would wait for the answer, and the answer for the image), and
+       has it back, loaded again if the image parked it, before the answer goes on */
+    var turns = require(process.scriptPath + "/lib/studio-gputurns.js");
+    var held = turns.active() && turn.conn && turn.conn.gpuKey;
+    if (held) turns.chatEnd(held);
+    function done(res) {
+        if (!held) return done0(res);
+        /* (stopped, or the page closed, meanwhile: nothing would let go of it again) */
+        function back() { if (alive()) turns.chatBegin(held); done0(res); }
+        if (!turns.parked()) return back();
+        turns.toChat(function (err) {
+            if (err) res = { content: res.content + "\n(The chat model could not be loaded again: " + err + ".)",
+                             summary: res.summary, status: res.status, gallery: res.gallery };
+            back();
+        }, function (text) { if (turn.conn) turn.conn.send({ type: "status", turn: turn.id, text: text }); });
+    }
     function fail(msg) {
         done({ content: "Error: " + msg, summary: "Error: " + msg, status: "error" });
     }

@@ -86,7 +86,9 @@ function body(req) {
 function me(req) {
     var u = user(req);
     return {json: {user: u.username, admin: isAdmin(req), csrf: u.csrfToken, maySwitch: maySwitch(req),
-                   enhance: captions.status()}};
+                   enhance: captions.status(),
+                   /* the Memory page's link: memory offered here and on for this user */
+                   memory: store.settings().memory !== false && store.userRec(u.username).memory.on}};
 }
 
 function settings(req) {

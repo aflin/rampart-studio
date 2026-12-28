@@ -6,10 +6,11 @@
 #
 # Downloads the latest release from GitHub into DIR (asked for, the default being
 # ./rampart-studio, when DIR is not given and there is a terminal), then runs
-# its setup.sh, which installs Rampart if needed, the Python packages and the model weights
-# (about 26 GB), and asks for the web address and GPUs.  Run it again on an install to
-# update that install to the latest release: its settings, packages, weights and images
-# are kept.
+# its setup.sh, which installs Rampart if needed, the Python packages (about 6 GB) and the
+# weights of the image models chosen (15-41 GB; 5.6 GB more for pup), and asks for the web
+# address, GPUs, image models, prompt enhancer and MoMoE.  Run it again on an install to
+# upgrade that install to the latest release, with its rampart and MoMoE, as its
+# ./upgrade.sh does: its settings, packages, weights and images are kept.
 #
 # Environment:  STUDIO_VERSION=v0.1.0  install that release instead of the latest
 #
@@ -43,7 +44,7 @@ check_dir() {
     problem= update=
     [ -e "$1" ] || return 0
     if [ -d "$1/.git" ]; then
-        problem="$1 is a git checkout; update it with  git pull  and run its ./setup.sh"
+        problem="$1 is a git checkout; upgrade it with its ./upgrade.sh (git pull first, if it has none)"
     elif [ -f "$1/setup.sh" ] && [ -f "$1/studio.sh" ]; then
         update=$(cat "$1/.studio-release" 2>/dev/null || echo "an earlier release")
     elif [ -n "$(ls -A "$1" 2>/dev/null)" ]; then
@@ -73,7 +74,7 @@ trap 'rm -rf "$tmp"' EXIT
 if [ "$update" = "$version" ]; then
     echo "$dir already has Rampart Studio $version; reinstalling its files (settings, packages, weights and images are kept)"
 elif [ -n "$update" ]; then
-    echo "Updating $dir from $update to Rampart Studio $version (settings, packages, weights and images are kept)"
+    echo "Upgrading $dir from $update to Rampart Studio $version (settings, packages, weights and images are kept)"
 else
     echo "Installing Rampart Studio $version into $dir"
 fi
@@ -83,6 +84,13 @@ mkdir "$tmp/x"
 tar xzf "$tmp/release.tar.gz" -C "$tmp/x" || die "could not unpack release $version"
 src=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -1)
 [ -n "$src" ] && [ -f "$src/setup.sh" ] || die "release $version does not look like Rampart Studio"
+# an earlier release: its upgrade is the new release's own (upgrade.sh), unless it was given options for setup.sh
+if [ -n "$update" ] && [ "$update" != "$version" ] && [ -f "$src/upgrade.sh" ] && [ -f "$dir/studio.conf" ] && [ $# -eq 0 ]; then
+    dir=$(cd "$dir" && pwd)
+    if have_tty; then STUDIO_DIR=$dir bash "$src/upgrade.sh" --from "$src" "$version" < /dev/tty
+    else STUDIO_DIR=$dir bash "$src/upgrade.sh" --from "$src" "$version" --yes; fi
+    exit $?
+fi
 mkdir -p "$dir"
 cp -R "$src/." "$dir/"
 echo "$version" > "$dir/.studio-release"
