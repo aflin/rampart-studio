@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.6 (draft)
+## 0.1.6
 
 ### New: memory in Chat
 
