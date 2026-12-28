@@ -695,7 +695,8 @@ function learnerPid() {
         var pid = parseInt(readFile(DIR + "/learn.pid", true), 10);
         /* (after a restart of the machine the number may be another program's) */
         if (pid > 1 && kill(pid, 0) && (pid === process.getpid() ||
-            /memory-job\.js/.test(shell("ps -o args= -p " + pid + " 2>/dev/null").stdout))) return pid;
+            /memory-job\.js|^rampart\.exe/m.test(shell("ps -o args= -p " + pid + " 2>/dev/null || " +       /* Windows: its name */
+                                                     "tasklist //NH //FI 'PID eq " + pid + "' 2>/dev/null").stdout))) return pid;
     } catch (e) {}
     return 0;
 }

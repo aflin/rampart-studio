@@ -89,6 +89,9 @@ is off until you turn it on (Settings, Chat, Memory), and an administrator can t
 
 ### Fixed
 
+- **FLUX Klein on Windows**: setup did not download the image model and its decoder (6.2 GB). Run `./setup.sh` again to get them.
+- **MoMoE on Windows**: installing it stopped with an error, updating it did not work, the Models page said "failed" while a
+  model was loading, and its setup could move the model files of another MoMoE on the machine into Studio's.
 - Chat: a table whose links had a "|" in their text (common in video and page titles) lost its last columns.
 - Opening Chat from the Images page with an image to attach failed.
 - "Users may add their own models" now says it is for online API services, not models on this machine.

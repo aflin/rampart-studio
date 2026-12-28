@@ -316,7 +316,10 @@ restart_and_momoe() {
     case $TODO in *momoe*)
         say "MoMoE $MOMOE_NOW -> $MOMOE_NEW"
         mkdir -p web_server/data/momoe/config
-        (cd "$MOMOE" && XDG_CONFIG_HOME="$ROOT/web_server/data/momoe/config" MOMOE_FEED="$MOMOE_FEED" ./update.sh </dev/null) || bad=1 ;;
+        case $(uname -s) in
+            MINGW*|MSYS*) XDG_CONFIG_HOME="$ROOT/web_server/data/momoe/config" web_server/lib/studio-momoe-windows.sh update "$MOMOE" || bad=1 ;;
+            *) (cd "$MOMOE" && XDG_CONFIG_HOME="$ROOT/web_server/data/momoe/config" MOMOE_FEED="$MOMOE_FEED" ./update.sh </dev/null) || bad=1 ;;
+        esac ;;
     esac
     if [ $RUNNING = 1 ] && [ $RESTART = 1 ]; then
         say "Starting Rampart Studio"

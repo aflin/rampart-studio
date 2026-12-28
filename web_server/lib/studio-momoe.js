@@ -9,7 +9,8 @@
    ./update.sh.  It runs the models in Studio's store (~/.rampart/models/gen) where they are: setup
    --gguf FILE with the model's own projector and draft (Studio's manifest), --leave-model-folder (it
    writes nothing beside them: what it prepares goes into its own folder).  Its settings are kept in
-   data/momoe/config (XDG_CONFIG_HOME), apart from those of any other MoMoE on this machine.
+   data/momoe/config (XDG_CONFIG_HOME; on Windows APPDATA), apart from those of any other MoMoE on this machine:
+   on Windows its setup moves the model files of every install it knows of into its own folder.
 
    One MoMoE folder runs one server: the chat model (pup stays on llama-server).  Each model gets a
    MoMoE config named studio-<model>; setup runs before every start (quick once the model is
@@ -81,10 +82,14 @@ function why() {
     return "MoMoE " + version() + " is older than " + MIN_VERSION + ", which Rampart Studio needs (./setup.sh --momoe updates it)";
 }
 
-/* the shell prefix for every MoMoE command: its own settings folder, GPUs numbered as nvidia-smi */
-function envPrefix() {
+/* for every MoMoE command (shell assignments): its own settings folder, GPUs numbered as nvidia-smi */
+function env() {
     mkdir(CONFIG_HOME);
-    return "cd " + quote(dir()) + " && XDG_CONFIG_HOME=" + quote(CONFIG_HOME) + " CUDA_DEVICE_ORDER=PCI_BUS_ID ";
+    return "XDG_CONFIG_HOME=" + quote(CONFIG_HOME) + (WINDOWS ? " APPDATA=\"$(cygpath -w " + quote(CONFIG_HOME) + ")\"" : "") +
+           " CUDA_DEVICE_ORDER=PCI_BUS_ID";
+}
+function envPrefix() {
+    return "cd " + quote(dir()) + " && " + env() + " ";
 }
 
 /* run `momoe args...` and read its JSON answer -> the object, or {ok: false, error} */
@@ -187,11 +192,16 @@ function configName(file) {
     return "studio-" + b.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 }
 
+/* the command line of process p, as shell() answers (Git Bash's ps has no -o; its /proc has it) */
+function commandOf(p) {
+    return shell(WINDOWS ? "tr '\\0' ' ' </proc/" + p + "/cmdline" : "ps -o command= -p " + p + " 2>/dev/null");
+}
+
 function jobPid() {
     var p = 0;
     try { p = parseInt(readFile(JOB + ".pid", true), 10); } catch (e) {}
     if (!(p > 1)) return 0;
-    var r = shell("ps -o command= -p " + p + " 2>/dev/null");
+    var r = commandOf(p);
     return r.exitStatus === 0 && /studio-momoe-job/.test(r.stdout) ? p : 0;
 }
 
@@ -226,7 +236,7 @@ function start(c, port, launch) {
     });
     var M = quote(exe()), name = configName(c.model);
     /* a running MoMoE server (another model, or this one with other settings) stops first: one at a time */
-    var script = "export XDG_CONFIG_HOME=" + quote(CONFIG_HOME) + " CUDA_DEVICE_ORDER=PCI_BUS_ID; cd " + quote(dir()) + "; " +
+    var script = "export " + env() + "; cd " + quote(dir()) + "; " +
                  M + " stop >/dev/null 2>&1; echo '== MoMoE setup'; " +
                  M + " " + setupArgs(c, port).map(quote).join(" ") + " </dev/null > " + quote(JOB.replace(/-job$/, "-setup.json")) +
                  " || exit 1; echo '== MoMoE start'; " + M + " start " + quote(name) + " </dev/null";
@@ -241,7 +251,8 @@ function start(c, port, launch) {
 function stopJob() {
     var p = jobPid();
     if (p) {
-        shell("pkill -TERM -P " + p + " 2>/dev/null; kill " + p + " 2>/dev/null");
+        shell(WINDOWS ? "taskkill //T //F //PID $(cat /proc/" + p + "/winpid) >/dev/null 2>&1; kill " + p + " 2>/dev/null" :
+                        "pkill -TERM -P " + p + " 2>/dev/null; kill " + p + " 2>/dev/null");
         for (var i = 0; i < 30 && jobPid(); i++) sleep(0.1);
     }
     if (stat(JOB + ".pid")) rmFile(JOB + ".pid");
@@ -322,7 +333,7 @@ function installPid() {
     var p = 0;
     try { p = parseInt(readFile(INSTALL + ".pid", true), 10); } catch (e) {}
     if (!(p > 1)) return 0;
-    var r = shell("ps -o command= -p " + p + " 2>/dev/null");
+    var r = commandOf(p);
     return r.exitStatus === 0 && /studio-momoe-install/.test(r.stdout) ? p : 0;
 }
 
@@ -359,15 +370,13 @@ function install(action, launch) {
                                                        { error: d + " exists and is not a MoMoE release (studio.conf MOMOE_DIR picks another folder)" };
     if (action !== "install" && action !== "update") return { error: "install or update" };
     if (jobPid() || (installed() && serverStatus(true).running)) return { error: "MoMoE runs the chat model now: stop it first (it starts again afterwards with its Start button)" };
-    mkdir(CONFIG_HOME);
-    var env = "export XDG_CONFIG_HOME=" + quote(CONFIG_HOME) + " CUDA_DEVICE_ORDER=PCI_BUS_ID; ", script;
-    if (action === "update")
-        script = env + "cd " + quote(d) + " && ./update.sh </dev/null";
-    else if (WINDOWS)
-        script = env + "MOMOE_DIR=\"$(cygpath -w " + quote(d) + ")\" MOMOE_NO_SETUP=1 powershell.exe -NoProfile -ExecutionPolicy Bypass " +
-                 "-Command 'irm https://rampart.dev/install-momoe.ps1 | iex' && cd " + quote(d) + " && ./momoe setup --check </dev/null";
+    var exports = "export " + env() + "; ", script;
+    if (WINDOWS)
+        script = exports + "bash " + quote(ROOT + "/web_server/lib/studio-momoe-windows.sh") + " " + action + " " + quote(d);
+    else if (action === "update")
+        script = exports + "cd " + quote(d) + " && ./update.sh </dev/null";
     else
-        script = env + "t=$(mktemp) && curl -fsSL -o \"$t\" https://rampart.dev/install-momoe.sh && MOMOE_DIR=" + quote(d) +
+        script = exports + "t=$(mktemp) && curl -fsSL -o \"$t\" https://rampart.dev/install-momoe.sh && MOMOE_DIR=" + quote(d) +
                  " MOMOE_NO_SETUP=1 sh \"$t\"; r=$?; rm -f \"$t\"; [ $r = 0 ] && cd " + quote(d) + " && ./momoe setup --check </dev/null";
     script = "( " + script + " ); echo $? > " + quote(INSTALL + ".exit");
     mkdir(DATA + "/momoe");

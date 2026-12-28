@@ -723,7 +723,8 @@ wanted() {   # group dest
 }
 
 if [ $WEIGHTS = 1 ]; then
-    groups=" common $PLATFORM "
+    # (the manifest's "linux" files are for NVIDIA cards: Windows needs the same)
+    groups=" common $([ $PLATFORM = windows ] && echo linux || echo $PLATFORM) "
     [ $FP8 = 1 ] && groups+="fp8 "
     if [[ ,$models, == *,ming,* ]]; then [ $PLATFORM = mac ] && groups+="ming-mac " || groups+="ming "; fi
     total=0
@@ -942,22 +943,25 @@ if [ "$MOMOE" = 1 ]; then
     mkdir -p "$momoe_cfg"
     if [ -f "$momoe_dir/RELEASE.json" ]; then
         say "MoMoE: updating $momoe_dir"
-        (cd "$momoe_dir" && XDG_CONFIG_HOME="$momoe_cfg" ./update.sh </dev/null) || die "MoMoE's update did not finish (above)"
+        if [ $PLATFORM = windows ]; then
+            XDG_CONFIG_HOME="$momoe_cfg" web_server/lib/studio-momoe-windows.sh update "$momoe_dir" || die "MoMoE's update did not finish (above)"
+        else
+            (cd "$momoe_dir" && XDG_CONFIG_HOME="$momoe_cfg" ./update.sh </dev/null) || die "MoMoE's update did not finish (above)"
+        fi
     elif [ -e "$momoe_dir" ]; then
         die "$momoe_dir exists and is not a MoMoE release: move it, or set MOMOE_DIR in studio.conf to another folder"
     else
         say "MoMoE: installing into $momoe_dir"
         if [ $PLATFORM = windows ]; then
-            MOMOE_DIR=$(cygpath -w "$momoe_dir") MOMOE_NO_SETUP=1 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
-                "irm https://rampart.dev/install-momoe.ps1 | iex" || die "MoMoE's installer did not finish (above)"
+            XDG_CONFIG_HOME="$momoe_cfg" web_server/lib/studio-momoe-windows.sh install "$momoe_dir" || die "MoMoE's installer did not finish (above)"
         else
             tmp=$(mktemp)
             curl -fsSL -o "$tmp" https://rampart.dev/install-momoe.sh || { rm -f "$tmp"; die "could not download MoMoE's installer"; }
             MOMOE_DIR="$momoe_dir" MOMOE_NO_SETUP=1 sh "$tmp" || { rm -f "$tmp"; die "MoMoE's installer did not finish (above)"; }
             rm -f "$tmp"
+            # its Python environment and a check of this machine, without installing a model
+            (cd "$momoe_dir" && XDG_CONFIG_HOME="$momoe_cfg" ./momoe setup --check </dev/null) || die "MoMoE's setup check did not finish (above)"
         fi
-        # its Python environment and a check of this machine, without installing a model
-        (cd "$momoe_dir" && XDG_CONFIG_HOME="$momoe_cfg" ./momoe setup --check </dev/null) || die "MoMoE's setup check did not finish (above)"
     fi
     v=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$momoe_dir/RELEASE.json" 2>/dev/null | head -n 1)
     echo "MoMoE ${v:-?} is in $momoe_dir: the Models page offers it as an engine for the chat model."
