@@ -154,7 +154,8 @@ look() {
     MOMOE_NOW= MOMOE_NEW=
     if [ -f "$MOMOE/RELEASE.json" ]; then
         MOMOE_NOW=$(json_version "$MOMOE/RELEASE.json") MOMOE_NEW=$MOMOE_NOW
-        if [ $DO_MOMOE = 1 ]; then
+        if [ "$(conf MOMOE_SHARED)" = yes ]; then NOTE_MOMOE="not Studio's own copy ($MOMOE), so left as it is (its ./update.sh)"
+        elif [ $DO_MOMOE = 1 ]; then
             MOMOE_NEW=$(curl -fsSL --connect-timeout 15 "${MOMOE_FEED%/}/install-manifest.txt" 2>/dev/null | awk '{ print $2 }' | sed -n 's/^momoe-\([^-]*\)-.*/\1/p' | head -1 || true)
             [ -n "$MOMOE_NEW" ] || { NOTE_MOMOE="could not check: its newest version cannot be read"; UNKNOWN=1; }
             if newer "$MOMOE_NEW" "$MOMOE_NOW"; then TODO+=" momoe"

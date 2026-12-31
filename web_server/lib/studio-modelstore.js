@@ -250,6 +250,26 @@ function cachedMeta() {
     try { return JSON.parse(readFile(headersFile(), true)); } catch (e) { return {}; }
 }
 
+/* a table a model reads beside its own files (DeepSeek-V4.1-Flash's Engram): not a model */
+function isTable(n) { return /-Engram-[^\/]*\.gguf$/i.test(n); }
+/* could table n belong to model file `model', by their names?  (DeepSeek-V4.1-Flash-Engram-... to -1017's files, and
+   DeepSeek-V4.1-Flash-1214-Engram-... to -1214's only) */
+function tableOf(n, model) {
+    return isTable(n) && model.split("/").pop().indexOf(n.split("/").pop().replace(/-Engram-.*$/i, "-")) === 0;
+}
+
+/* are these all the parts of a split model of `total'?  Its last part can be the table, under a name of its own and
+   shared by the model's sizes (DeepSeek-V4.1-Flash: 5 files "of 6"): beside them, one folder up, or in MoMoE's
+   folder for shared files */
+function whole(parts, total) {
+    if (parts.length === total) return true;
+    var last = "-" + ("0000" + total).slice(-5) + "-of-", dir = parts[0].replace(/\/[^\/]*$/, ""), up = dir.replace(/\/[^\/]*$/, "");
+    if (parts.length !== total - 1 || parts.some(function (p) { return p.indexOf(last) >= 0; })) return false;
+    function has(d) { try { return readDir(d).some(function (n) { return tableOf(n, parts[0]); }); } catch (e) { return false; } }
+    if (has(dir) || has(up)) return true;
+    try { return readDir(up).some(function (n) { return /-shared$/.test(n) && has(up + "/" + n); }); } catch (e) { return false; }
+}
+
 /* the chat models in the store and the manifest: [{file, name, quant, bytes, parts, repo,
    mmproj, draft, known}], and the projectors and drafts there: {mmproj: [file], draft: [{file, kind}]} */
 function installed() {
@@ -260,6 +280,7 @@ function installed() {
     names.forEach(function (n) {
         if (!/\.gguf$/i.test(n)) return;
         var p = dir + "/" + n;
+        if (isTable(n)) return;
         if (/mmproj/i.test(n)) return extras.mmproj.push(p);
         var k = draftKind(n);
         if (k) return extras.draft.push({ file: p, kind: k });
@@ -267,6 +288,7 @@ function installed() {
         if (!s) return;
         if (sm) {
             var key = n.replace(/-\d{5}-of-\d{5}\.gguf$/i, "");
+            if (groups[key] && groups[key].total !== +sm[2]) key += " (of " + (+sm[2]) + ")";     /* two splits of one model */
             var g = groups[key] = groups[key] || { parts: [], total: +sm[2], bytes: 0 };
             g.parts.push(p); g.bytes += s.size;
         } else groups[n] = { parts: [p], total: 1, bytes: s.size };
@@ -277,7 +299,7 @@ function installed() {
         var file = g.parts[0], m = man[file] || {};
         seen[file] = 1;
         out.push({ file: file, name: m.name || k.replace(/\.gguf$/i, ""), quant: m.quant || quantOf(file),
-                   bytes: g.bytes, parts: g.parts.length, complete: g.parts.length === g.total, ctxMax: ctxMax(file),
+                   bytes: g.bytes, parts: g.parts.length, complete: whole(g.parts, g.total), ctxMax: ctxMax(file),
                    meta: ggufInfo(file), sideBytes: sideBytes(m),
                    repo: m.repo || null, mmproj: m.mmproj || null, draft: m.draft || null, known: !!man[file],
                    momoe: m.momoe || null });
@@ -382,11 +404,13 @@ function scan(dir) {
             if (!s) return;
             if (s.isDirectory) return subdirs.push(p);
             if (!s.isFile || !/\.gguf$/i.test(n)) return;
+            if (isTable(n)) return;
             if (/mmproj/i.test(n)) return mm.push(p);
             var k = draftKind(n);
             if (k) return dr.push({ file: p, kind: k });
             var sm = /-(\d{5})-of-(\d{5})\.gguf$/i.exec(n);
             var key = sm ? n.replace(/-\d{5}-of-\d{5}\.gguf$/i, "") : n;
+            if (sm && groups[key] && groups[key].total !== +sm[2]) key += " (of " + (+sm[2]) + ")";
             var g = groups[key] = groups[key] || { parts: [], total: sm ? +sm[2] : 1 };
             g.parts.push(p);
         });
@@ -396,7 +420,7 @@ function scan(dir) {
             var g = groups[k];
             g.parts.sort();
             var file = g.parts[0];
-            if (g.parts.length !== g.total) return out.skipped.push({ file: file, why: "only " + g.parts.length + " of " + g.total + " parts" });
+            if (!whole(g.parts, g.total)) return out.skipped.push({ file: file, why: "only " + g.parts.length + " of " + g.total + " parts" });
             if (man[file]) return out.known++;
             var info = ggufInfo(file);
             if (!info.ok) return out.skipped.push({ file: file, why: "not a usable GGUF model" });
@@ -418,7 +442,7 @@ function forgetDir(dir) {
     writeFile(DIR + "/scandirs.json", JSON.stringify(dirs));
 }
 
-/* delete a model in the store (its parts, and its projector and draft unless another model uses
+/* delete a model in the store (its parts, and its projector, draft and table unless another model uses
    them), or forget one added from elsewhere (its files are not touched) */
 function remove(file, running) {
     var list = installed().models, it = null;
@@ -428,18 +452,23 @@ function remove(file, running) {
     var man = manifest();
     if (!it.added) {
         var dir = realPath(genDir());
-        var base = file.replace(/-\d{5}-of-\d{5}\.gguf$/i, "");
+        var base = file.replace(/-\d{5}-of-\d{5}\.gguf$/i, ""), of = (/-of-\d{5}\.gguf$/i.exec(file) || [""])[0].toLowerCase();
         readDir(dir).forEach(function (n) {
             var p = dir + "/" + n;
-            if (p === file || (p.indexOf(base + "-") === 0 && /-\d{5}-of-\d{5}\.gguf(\.part)?$/i.test(n)) ||
+            if (p === file || (p.indexOf(base + "-") === 0 && /-\d{5}-of-\d{5}\.gguf(\.part)?$/i.test(n) && n.toLowerCase().indexOf(of) > 0) ||
                 p === file + ".part") rmFile(p);
         });
         var used = function (f) {
+            /* a table: also by a model of its family downloaded before tables were recorded */
+            if (isTable(f) && readDir(dir).some(function (n) {
+                return /\.gguf$/i.test(n) && !isTable(n) && tableOf(f, n) &&
+                       !(man[dir + "/" + n.replace(/-\d{5}-of-/, "-00001-of-")] || {}).table;
+            })) return true;
             return Object.keys(man).some(function (k) {
-                return k !== file && (man[k].mmproj === f || (man[k].draft && man[k].draft.file === f));
+                return k !== file && (man[k].mmproj === f || (man[k].draft && man[k].draft.file === f) || man[k].table === f);
             });
         };
-        [it.mmproj, it.draft && it.draft.file].forEach(function (f) {
+        [it.mmproj, it.draft && it.draft.file, (man[file] || {}).table].forEach(function (f) {
             if (f && f.indexOf(dir + "/") === 0 && !used(f) && stat(f)) rmFile(f);
         });
     }
@@ -461,6 +490,40 @@ function alive(pid) {
     return pid > 1 && shell("kill -0 " + pid + " 2>/dev/null").exitStatus === 0;
 }
 
+var UNLISTED_DRAFTERS = {
+    "dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf": { repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+        revision: "f924b94f19c1fea02c06a65c8475b0a45e2b88b1", bytes: 7976914240,
+        sha256: "6ba6ac1b331c540691a209e7fc97dec2a24e295acb1e755c84c7d24a4373927a" }
+};
+
+/* the files of a model of MoMoE's list to download: not a large drafter that MoMoE does not use on this machine
+   (DeepSeek's, 8 GB, on a PC or a Mac).  A small one is fetched: llama-server may use it */
+function wanted(x) {
+    return x.role !== "draft" || x.used_here !== false || !(x.bytes > 4e9);
+}
+
+/* is the file here under this name an earlier version that MoMoE replaces (Qwen4's draft layer of 2026-12-04)?  It can be of
+   the same size: told by its SHA-256, computed once */
+function outdated(x) {
+    var here = genDir() + "/" + String(x.path || x.name).split("/").pop(), s = null, old;
+    old = (x.previous || []).filter(function (p) { return p.kept === false; });
+    if (!old.length || x.used_here === false || !(s = stat(here))) return false;
+    old = old.filter(function (p) { return p.bytes === s.size; });
+    return old.length > 0 && old.some(function (p) { return p.sha256 === require(lib + "studio-momoe.js").sha256(here); });
+}
+
+/* MoMoE's list for the Models page: which files of it are here in such an earlier version, and what a download fetches */
+function momoeCatalog() {
+    var cat = require(lib + "studio-momoe.js").catalog();
+    ((cat && cat.families) || []).forEach(function (f) { (f.sizes || []).forEach(function (z) {
+        (z.files || []).forEach(function (x) {
+            if (!wanted(x)) x.skipped = true;
+            if (outdated(x)) x.outdated = true;
+        });
+    }); });
+    return cat;
+}
+
 /* a model from MoMoE's own list ({family, size}): its exact files (repository, revision, path, size,
    SHA-256, from `momoe models`, never from the page), each into the store under its own name; a
    projector whose name another file there already has (Unsloth's are all mmproj-BF16.gguf) gets the
@@ -471,17 +534,27 @@ function momoeFiles(fam, size) {
     var f = cat.families.filter(function (x) { return x.id === fam; })[0];
     var z = f && (f.sizes || []).filter(function (x) { return x.id === size; })[0];
     if (!z) throw new Error("no such model in MoMoE's list: " + fam + " " + size);
-    var gen = genDir(), files = [], stem = null;
-    (z.files || []).forEach(function (x) {
+    var gen = genDir(), files = [], stem = null, list = (z.files || []).slice(), d = f.drafting || {};
+    /* a drafter MoMoE uses here by default, but names without saying where it is (0.1.8) */
+    if (d.default_here === "on" && UNLISTED_DRAFTERS[d.file] && !list.some(function (x) { return x.role === "draft"; }))
+        list.push(Object.assign({ role: "draft", kind: d.kind, name: d.file, path: d.file }, UNLISTED_DRAFTERS[d.file]));
+    list = list.filter(wanted);
+    list.forEach(function (x) {
         if (!x.repo || !x.path || !/^[\w.\/-]+$/.test(x.repo + "/" + x.path)) throw new Error("MoMoE's list has a file Studio cannot fetch: " + x.name);
         var base = x.path.split("/").pop(), dest = gen + "/" + base, have = stat(dest);
         if (x.role === "model" && !stem) stem = base.replace(/-\d{5}-of-\d{5}\.gguf$/i, "").replace(/\.gguf$/i, "");
         if (x.role === "mmproj" && have && x.bytes && have.size !== x.bytes) dest = gen + "/" + stem + "-" + base;
         files.push({ url: HF + "/" + x.repo + "/resolve/" + (x.revision || "main") + "/" + x.path.split("/").map(encodeURIComponent).join("/"),
-                     dest: dest, sha256: x.sha256 || null, bytes: x.bytes || null, role: x.role, kind: x.kind || null });
+                     dest: dest, sha256: x.sha256 || null, bytes: x.bytes || null, role: x.role, kind: x.kind || null,
+                     /* a file here that is kept: one of an earlier list that MoMoE still takes; or replaced: one it does not */
+                     keep: !!have && (x.previous || []).some(function (p) { return p.kept && p.bytes === have.size; }),
+                     replace: outdated(x) });
     });
     if (!files.some(function (x) { return x.role === "model"; })) throw new Error("MoMoE's list gives no model file for " + fam + " " + size);
-    return { source: "momoe:" + fam + ":" + size, name: f.title + " " + z.id, files: files };
+    return { source: "momoe:" + fam + ":" + size, name: f.title + " " + z.id, files: files,
+             /* one memory for CPU and GPU: MoMoE's own engine, which before 0.1.9 did not read every DeepSeek table
+                (see tableFor() in studio-model-download.js) */
+             unified: /^0\.1\.[0-8](\D|$)/.test(cat.momoe || "") && !!(cat.pc && (cat.pc.unified_memory || cat.pc.os === "macos" || cat.pc.backend === "metal")) };
 }
 
 /* one of Rampart Studio's own weights files (weights.manifest: group sha256 size dest sources...), into
@@ -508,7 +581,7 @@ function downloadWeights(rel, name) {
 function download(o) {
     if (o.momoe && typeof o.momoe === "object") {
         var mf = momoeFiles(String(o.momoe.family || ""), String(o.momoe.size || ""));
-        return startJob({ source: mf.source, name: mf.name, files: mf.files });
+        return startJob({ source: mf.source, name: mf.name, files: mf.files, unified: mf.unified });
     }
     var src = String(o.source || "").trim();
     if (!src || src.length > 500 || /[\s'"`$]/.test(src)) throw new Error("give a model name, org/repo or URL");
@@ -570,7 +643,7 @@ function clear(id) {
     }
 }
 
-module.exports = { catalog: catalog, search: search, repo: repo, installed: installed, addFile: addFile,
+module.exports = { catalog: catalog, momoeCatalog: momoeCatalog, search: search, repo: repo, installed: installed, addFile: addFile,
                    remove: remove, download: download, downloadWeights: downloadWeights, jobs: jobs, cancel: cancel, clear: clear,
                    remember: remember, draftKind: draftKind, genDir: genDir, ctxMax: ctxMax,
                    scan: scan, scanDirs: scanDirs, forgetDir: forgetDir, remoteMeta: remoteMeta, ggufInfo: ggufInfo };

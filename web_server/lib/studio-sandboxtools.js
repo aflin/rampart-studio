@@ -12,6 +12,10 @@
                   this chat: always asks the user (these hosts, all hosts, or no); offered when the
                   administrator set Internet access to "ask"
 
+     bundle_app   a Rampart app in the sandbox made into one executable file, for this and other systems:
+                  studio-rampart-builds.js fetches Rampart for them (outside, from rampart.dev),
+                  studio-bundle.py puts it together (inside)
+
    Only run_command asks: the others run nothing of the model's.  Their paths, patterns and text
    never pass through a shell: read, edit and list are done by lib/studio-sandbox-fs.js, run by
    rampart inside the sandbox; search hands grep its pattern in a file.
@@ -26,11 +30,28 @@ rampart.globalize(rampart.utils);
 
 var lib = process.scriptPath + "/lib/";
 var sandbox = require(lib + "studio-sandbox.js");
+var builds = require(lib + "studio-rampart-builds.js");
 
 var MODEL_HEAD = 12000, MODEL_TAIL = 6000;     /* characters of output the model gets */
 var SEARCH_MAX = 200;                          /* matching lines search returns */
+var PICTURE_MAX = 3 * 1024 * 1024;             /* bytes of an image read_file shows the model */
 var IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 var FS_HELPER = readFile(lib + "studio-sandbox-fs.js", true);
+
+/* what the model is told of the browser in the sandbox, to try its web pages with */
+function browserText() {
+    var l = sandbox.browsers().map(function (b) { return b.name; }), ff = l.filter(function (n) { return /^firefox/.test(n); });
+    var chrome = l.filter(function (n) { return !/^firefox/.test(n); })[0];
+    var look = " Then look at the picture with read_file, if you can see images. A page that is only fetched with curl is not tested. ";
+    if (chrome && stat(process.modulesPath + "/rampart-chromeview.js"))
+        return "Try the web pages you make in the browser that is here, " + chrome + ", with the rampart-chromeview module (Puppeteer's " +
+               "methods, but synchronous: read its documentation): var b = require('rampart-chromeview').launch({headless: true}), " +
+               "p = b.newPage(); p.goto(url); type and click as a user would, check the result, and rampart.utils.fprintf(file, '%s', " +
+               "p.screenshot()) in the home; b.close()." + look;
+    if (ff.length) return "The browser here, " + ff[0] + ", can take a picture of a web page you made: " + ff[0] +
+                          " --headless --screenshot FILE URL (FILE a full path in the home)." + look;
+    return "There is no web browser here. ";
+}
 
 function definitions(user, conv) {
     var s = sandbox.settings(), home = sandbox.homeInside(user.username, conv || "x"), mac = sandbox.platform() === "macos";
@@ -62,8 +83,13 @@ function definitions(user, conv) {
          "modules that call internet services (e.g. rampart-almanac's weather, rampart-curl to outside hosts) " +
          "cannot reach them here: write such code and test it with sample data. ") +
         "Each command may run " + s.timeout + " s and use " + s.memory + " MB of memory; the sandbox holds " +
-        s.disk + " MB. Files saved there are shown to the user (images inline, others as downloads).";
+        s.disk + " MB. Files saved there are shown to the user (images inline, others as downloads). " +
+        browserText() + "The user cannot open a server that runs in the sandbox: its localhost is not theirs, so never give them its " +
+        "address as the place to open an app. To hand an app over, offer its folder with show_files (and for a Rampart " +
+        "app, ask or offer to make a single file with bundle_app) and say how to start it and what address it then has.";
     var path = { type: "string", description: "A path relative to " + home + ", or absolute within it." };
+    var readPath = { type: "string", description: "A path relative to " + home + ", or absolute within it or within " +
+                     sandbox.rampartInside() + " (Rampart's own files)." };
     function tool(name, description, properties, required) {
         return { type: "function", function: { name: name, description: description,
                  parameters: { type: "object", properties: properties, required: required } } };
@@ -79,14 +105,16 @@ function definitions(user, conv) {
     return net.concat([
         tool("run_command", "Run a bash command in the sandbox and get its output (stdout and stderr together) and " +
              "exit code: build, run and test code, use git, inspect the system. The user is asked first, so prefer " +
-             "read_file, list_files and search for looking at files, and write_file and edit_file for changing them. " +
+             "read_file, list_files and search for looking at files, and write_file and edit_file for changing them. It waits " +
+             "for the command and all it started: run a server with start_process, not here. " +
              where,
              { command: { type: "string", description: "The bash command or script to run, in " + home + "." },
                timeout: { type: "number", description: "Seconds it may run (at most " + s.timeout + "; default all of it)." } },
              ["command"]),
         tool("read_file", "Read a text file, with line numbers (as 'number<TAB>line'), all of it or a range of lines. " +
-             "Read a file before editing it. Long lines are cut at 2000 characters.",
-             { path: path,
+             "Read a file before editing it. Long lines are cut at 2000 characters. An image (png, jpg, gif, webp) is shown to " +
+             "you, if you can see images.",
+             { path: readPath,
                offset: { type: "number", description: "The first line to show (1-based; default 1)." },
                limit: { type: "number", description: "How many lines to show (default 2000)." } },
              ["path"]),
@@ -107,17 +135,32 @@ function definitions(user, conv) {
              "matches any folders, '*' and '?' within a name, e.g. '**/*.c' or 'src/*'. Hidden files only when the " +
              "pattern names them (e.g. '**/.*').",
              { pattern: { type: "string", description: "The glob pattern (default '**/*', everything)." },
-               path: { type: "string", description: "The folder to look in (default " + home + ")." } },
+               path: { type: "string", description: "The folder to look in (default " + home + "; also in " + sandbox.rampartInside() + ")." } },
              []),
         tool("show_files", "Show files or folders of the sandbox to the user, in the chat: images are shown, text and " +
              "code files in a viewer (an HTML file can also be previewed, statically), and each can be downloaded; a " +
-             "folder is offered as a .zip download (made for you: do not zip it yourself). Use it when you finish a task, for what the user will want to see " +
+             "folder is offered as .zip and .tar.gz downloads (made for you: do not pack it yourself). Use it when you finish a task, for what the user will want to see " +
              "or take away (the main files, or the project's folder), not for every file you touched.",
              { paths: { type: "array", items: { type: "string" }, description: "Files or folders, in " + home + "." } },
              ["paths"]),
+        tool("bundle_app", "Make a Rampart app in the sandbox into a single executable file that holds Rampart, its " +
+             "modules and the app, for the systems asked for (also ones this server is not, e.g. macOS), and offer " +
+             "the files to the user as downloads. Nothing has to be installed where it runs. The app is a folder: " +
+             "one in the web server's layout (web_server_conf.js, html/, apps/), or one with a script that starts it. " +
+             "The inside of a bundle is read-only: a web app must keep databases and other files it writes under " +
+             "serverConf.dataRoot (it is ~/.rampart/NAME/data in a bundle), and other scripts somewhere on disk, not " +
+             "under process.scriptPath. Test the app first. Do not download Rampart or build a bundle by hand.",
+             { path: { type: "string", description: "The app's folder, relative to " + home + "." },
+               platforms: { type: "array", items: { type: "string", "enum": Object.keys(builds.PLATFORMS) },
+                            description: "The systems to make it for. Macs since late 2020 are macos-arm64. Ask the user when it is not clear." },
+               name: { type: "string", description: "The program's name: letters, digits, '.', '_' and '-' (default: the folder's)." },
+               entry: { type: "string", description: "The script that starts the app, when it is not web_server_conf.js, entry_script.js or the only one." },
+               modules: { type: "array", items: { type: "string" }, description: "Rampart modules to add that a search for require(\"rampart-...\") in the app would not find." },
+               include_data: { type: "boolean", description: "Ship the files in the app's data/ as its first data (default false)." } },
+             ["path", "platforms"]),
         tool("start_process", "Start a command in the background, such as a server, a watcher or a long build, and " +
              "return at once; later commands in this chat run beside it in the same sandbox (they can reach a " +
-             "server it starts on localhost). It runs for `seconds' (default 600, at most " + s.bgMax + "), then is " +
+             "server it starts on localhost, to test it; the user cannot). It runs for `seconds' (default 600, at most " + s.bgMax + "), then is " +
              "stopped; at most " + s.bgCount + " at once in this chat. The user is asked first. Read its output with " +
              "process_output. Background processes also stop when the user closes or reloads the chat's page.",
              { command: { type: "string", description: "The bash command to run in the background, in " + home + "." },
@@ -139,7 +182,7 @@ function definitions(user, conv) {
         tool("search", "Search files for lines matching a regular expression (extended, as grep -E), and get each " +
              "match as 'file:line:text'. Binary files and .git are skipped.",
              { pattern: { type: "string", description: "The regular expression." },
-               path: { type: "string", description: "A file or folder to search (default " + home + ")." },
+               path: { type: "string", description: "A file or folder to search (default " + home + "; also in " + sandbox.rampartInside() + ")." },
                glob: { type: "string", description: "Only files whose names match this, e.g. '*.py'." },
                ignore_case: { type: "boolean", description: "Match regardless of case." },
                max_results: { type: "number", description: "Most matching lines to return (default and at most " + SEARCH_MAX + ")." } },
@@ -166,7 +209,7 @@ function netCovered(turn, args) {
 }
 
 var VERB = { request_internet: "Asking for internet access to", run_command: "Running", read_file: "Reading", write_file: "Writing", edit_file: "Editing",
-             list_files: "Listing", search: "Searching for", show_files: "Showing", start_process: "Starting in the background",
+             list_files: "Listing", search: "Searching for", show_files: "Showing", bundle_app: "Bundling", start_process: "Starting in the background",
              process_output: "Reading the output of", list_processes: "Listing background processes",
              stop_process: "Stopping", extend_process: "Giving more time to" };
 
@@ -194,8 +237,79 @@ function insidePath(home, p, dflt) {
     return p === home || p.indexOf(home + "/") === 0 ? p : null;
 }
 
+/* a path that may be read: in the home, or in rampart's folder (its examples and modules), which the sandbox sees read-only */
+function readable(home, p, dflt) {
+    return insidePath(home, p, dflt) || (String(p || "").trim().charAt(0) === "/" ? insidePath(sandbox.rampartInside(), p) : null);
+}
+
 function quote(s) {
     return "'" + String(s).replace(/'/g, "'\\''") + "'";
+}
+
+/* what is wrong with a file's path: a model told only that it is outside the home looks for the fault elsewhere */
+function badPath(home, p) {
+    return p === undefined || p === null || p === "" ? "no path was given (the call's `path` is missing)" : "the path must be a file inside " + home;
+}
+
+/* how to start a bundle on its system: {cmd, note}, shown to the user beside the download (the page) and told to the model */
+var SYSTEM = { macos: "macOS", linux: "Linux", windows: "Windows", freebsd: "FreeBSD" };
+function howToRun(platform, file, server) {
+    var win = /^windows/.test(platform), mac = /^macos/.test(platform), me = win ? file : "./" + file;
+    return { system: SYSTEM[platform.split("-")[0]],
+             cmd: win ? file : "chmod +x " + file + "\n" + (mac ? "xattr -d com.apple.quarantine " + file + "\n" : "") + me,
+             note: (win ? "Windows may warn about an unknown publisher. The first run unpacks into a folder beside it. " : "") +
+                   (mac ? "Without the xattr line macOS blocks a downloaded program; \"No such xattr\" is fine. " : "") +
+                   (server ? me + " --help lists its options, e.g. --port and --host; " + me + " stop stops it." : "") };
+}
+
+/* the bundle_app tool: look (in the sandbox) at what the app needs, fetch Rampart for the systems (outside), build (inside) */
+function bundle(turn, home, args, alive, done) {
+    var app = insidePath(home, args.path), names = Object.keys(builds.PLATFORMS), b = sandbox.builds();
+    function fail(msg) { done({ content: "Error: " + msg, summary: "Error: " + msg, status: "error" }); }
+    if (!app || app === home) return fail("path must be the app's folder inside " + home);
+    var want = (Array.isArray(args.platforms) ? args.platforms : String(args.platforms || "").split(/[\s,]+/))
+                   .filter(function (p, i, a) { return p && a.indexOf(p) === i; });
+    var odd = want.filter(function (p) { return names.indexOf(p) < 0; });
+    if (!want.length || odd.length) return fail((odd.length ? "unknown platform " + odd.join(", ") : "no platforms") + "; there are: " + names.join(", "));
+    var name = String(args.name || app.replace(/^.*\//, "")).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+/, "").slice(0, 60) || "app";
+    var job = { op: "scan", app: app, entry: args.entry ? String(args.entry).replace(/^\.\//, "") : null,
+                modules: (Array.isArray(args.modules) ? args.modules : []).map(String).filter(function (m) { return /^rampart-[A-Za-z0-9_-]+$/.test(m); }) };
+    function step(next) {
+        sandbox.run({ conn: turn.conn || {}, user: turn.user, conv: turn.chatId, input: JSON.stringify(job), alive: alive,
+                      files: { "bundle.py": readFile(lib + "studio-bundle.py", true) },
+                      command: "$(command -v python3 || command -v python3r) \"$RUN_DIR/bundle.py\"" }, function (r) {
+            var o;
+            if (r.error || r.why) return fail(r.error || r.why);
+            try { o = JSON.parse(r.stdout.trim().split("\n").pop()); } catch (e) { return fail("the bundle could not be made: " + r.stdout.slice(0, 500)); }
+            if (o.error) return fail(o.error);
+            next(o, r);
+        });
+    }
+    step(function (scan) {
+        builds.get(b.dir, want, scan.modules, function (got) {
+            if (!alive()) return fail("stopped");
+            if (got.error) return fail(got.error);
+            job.op = "build"; job.scan = scan; job.name = name; job.data = !!args.include_data; job.builds = b.inside; job.platforms = got.platforms;
+            step(function (o, r) {
+                var text = "Made with Rampart " + got.release + ", and offered to the user as downloads:\n" + o.made.map(function (m) {
+                    var how = howToRun(m.platform, m.path.replace(/^.*\//, ""), scan.server);
+                    return "- " + m.platform + ": " + m.path.slice(home.length + 1) + " (" + (m.size / 1048576).toFixed(1) + " MB). To run it, in a terminal, " +
+                           "in the folder it is in: `" + how.cmd.replace(/\n/g, "; ") + "`. " + how.note;
+                }).join("\n") + "\nThe user is shown these commands beside each download.";
+                if (scan.server) text += " Tell them the address it then has. Its data and logs go in ~/.rampart/" + name + "/ on their computer.";
+                if (scan.warnings.length) text += "\nThese lines name a path under process.scriptPath, which cannot be written in " +
+                    "a bundle. If the app writes there when it runs (not a test, and not where serverConf.dataRoot is used instead), " +
+                    "change them and bundle again:\n" + scan.warnings.join("\n");
+                if (r.bytes > r.diskLimit) text += "\nThe sandbox is over its disk limit: delete older files in bundles/.";
+                done({ content: text, summary: text, status: "ok", files: o.made.map(function (m) {
+                    var rel = m.path.slice(home.length + 1), conn = turn.conn || {};
+                    /* also when the model shows it again (show_files) */
+                    (conn.bundleRuns = conn.bundleRuns || {})[turn.chatId + "/" + rel] = howToRun(m.platform, rel.replace(/^.*\//, ""), scan.server);
+                    return { path: rel, run: conn.bundleRuns[turn.chatId + "/" + rel], size: m.size, kind: "other", image: false, shown: true, url: sandbox.fileUrl(turn.chatId, rel) };
+                }) });
+            });
+        });
+    });
 }
 
 /* output for the model: its start and end when long */
@@ -253,15 +367,16 @@ function run(turn, name, args, alive, done) {
             shown.push(e.folder ?
                 { path: e.path || "(home)", size: e.size, count: e.count, folder: true, url: sandbox.zipUrl(chat, e.path) } :
                 { path: e.path, size: e.size, kind: e.kind, image: e.kind === "image", url: sandbox.fileUrl(chat, e.path),
-                  shown: true });
+                  shown: true, run: (conn.bundleRuns || {})[chat + "/" + e.path] });
         });
         if (!shown.length) return fail("nothing to show: " + missing.join(", ") + " not found in " + home);
         return done({ content: "Shown to the user: " + shown.map(function (f) {
-                          return f.path + (f.folder ? " (folder, as a .zip)" : ""); }).join(", ") +
+                          return f.path + (f.folder ? " (folder, as .zip and .tar.gz)" : ""); }).join(", ") +
                           (missing.length ? ". Not found: " + missing.join(", ") : ""),
                       summary: "Shown: " + shown.map(function (f) { return f.path; }).join(", "),
                       status: "ok", files: shown });
     }
+    if (name === "bundle_app") return bundle(turn, home, args, alive, done);
     if (name === "start_process") {
         if (!String(args.command || "").trim()) return fail("no command");
         var st = sandbox.startProcess({ conn: conn, user: user, conv: chat, command: args.command, seconds: args.seconds });
@@ -293,34 +408,42 @@ function run(turn, name, args, alive, done) {
         if (!command.trim()) return fail("no command");
     } else if (name === "write_file") {
         p = insidePath(home, args.path);
-        if (!p || p === home) return fail("the path must be a file inside " + home);
+        if (!p || p === home) return fail(badPath(home, args.path));
         input = typeof args.content === "string" ? args.content : JSON.stringify(args.content);
         command = "p=" + quote(p) + "; mkdir -p \"$(dirname \"$p\")\" && cp \"$RUN_DIR/input\" \"$p\" && " +
                   "echo \"Wrote $(wc -c < \"$p\") bytes ($(wc -l < \"$p\") lines) to $p\"";
     } else if (name === "read_file") {
-        p = insidePath(home, args.path);
-        if (!p || p === home) return fail("the path must be a file inside " + home);
+        p = readable(home, args.path);
+        if (!p || p === home) return fail(badPath(home, args.path));
+        if (IMAGE.test(p) && p.indexOf(home + "/") === 0) {
+            if (!conn.vision) return fail("this chat's model cannot see images (show_files shows them to the user)");
+            var pic = sandbox.filePath(user.username, chat, p.slice(home.length + 1)), ps = pic && stat(pic);
+            if (!ps) return fail("no such file: " + p);
+            if (ps.size > PICTURE_MAX) return fail("the image is over " + (PICTURE_MAX >> 20) + " MB: make a smaller one");
+            return done({ content: "[image 1] is " + p, summary: "Looked at " + p, status: "ok",
+                          images: ["data:image/" + p.split(".").pop().toLowerCase().replace("jpg", "jpeg") + ";base64," + sprintf("%B", readFile(pic))] });
+        }
         fsOp({ op: "read", path: p, offset: args.offset, limit: args.limit });
     } else if (name === "edit_file") {
         p = insidePath(home, args.path);
-        if (!p || p === home) return fail("the path must be a file inside " + home);
+        if (!p || p === home) return fail(badPath(home, args.path));
         if (typeof args.old_string !== "string" || typeof args.new_string !== "string")
             return fail("old_string and new_string must both be given, as text");
         fsOp({ op: "edit", path: p, old: args.old_string, "new": args.new_string, all: !!args.replace_all });
     } else if (name === "list_files") {
-        p = insidePath(home, args.path, home);
-        if (!p) return fail("the folder must be inside " + home);
+        p = readable(home, args.path, home);
+        if (!p) return fail("the folder must be inside " + home + " or " + sandbox.rampartInside());
         fsOp({ op: "list", path: p, pattern: args.pattern ? String(args.pattern) : "**/*" });
     } else if (name === "search") {
-        p = insidePath(home, args.path, home);
-        if (!p) return fail("the path must be inside " + home);
+        p = readable(home, args.path, home);
+        if (!p) return fail("the path must be inside " + home + " or " + sandbox.rampartInside());
         if (!args.pattern) return fail("no pattern");
         var max = Math.min(SEARCH_MAX, Math.max(1, parseInt(args.max_results, 10) || SEARCH_MAX));
         input = String(args.pattern);
         /* the pattern in a file (grep -f), the path and glob quoted: nothing of the model's reaches the shell */
         command = "cd " + quote(home) + " && grep -rnIE " + (args.ignore_case ? "-i " : "") + "--exclude-dir=.git " +
                   (args.glob ? "--include=" + quote(String(args.glob)) + " " : "") + "-f \"$RUN_DIR/input\" -- " +
-                  quote(p === home ? "." : p.slice(home.length + 1)) + " 2>&1 | cut -c1-500 | head -n " + (max + 1) +
+                  quote(p === home ? "." : p.indexOf(home + "/") === 0 ? p.slice(home.length + 1) : p) + " 2>&1 | cut -c1-500 | head -n " + (max + 1) +
                   " > \"$RUN_DIR/found\"; n=$(wc -l < \"$RUN_DIR/found\"); head -n " + max + " \"$RUN_DIR/found\" | sed 's#^\\./##';" +
                   " if [ \"$n\" -eq 0 ]; then echo '(no matches)'; elif [ \"$n\" -gt " + max + " ]; then" +
                   " echo '(more than " + max + " matching lines; narrow the search)'; fi";
@@ -339,6 +462,7 @@ function run(turn, name, args, alive, done) {
             var text;
             if (name === "run_command") {
                 text = (stopped ? "Stopped: " + r.why + "." : "Exit code " + r.exit + ".") +
+                       (r.timedOut ? " If it was to keep running, or started something that does (a server), use start_process for that." : "") +
                        (r.truncated ? " (The output was cut at 1 MB.)" : "") + "\n" + clip(out);
                 if (made.length)
                     text += "\n\nFiles created or changed (shown to the user): " +

@@ -1,5 +1,68 @@
 # Changelog
 
+## 0.1.7
+
+### New: apps to take away
+
+With Code on, a Rampart app the assistant wrote can now leave the chat's sandbox:
+
+- **As one file that runs by itself.** Ask for it as a single file for macOS (Apple or Intel), Linux, Windows or FreeBSD: Rampart
+  and the app in one executable, nothing to install, whatever system the server runs on. The commands to start it are shown
+  beside the download.
+- **As a folder**, now as `.zip` or `.tar.gz`.
+- The assistant is told that you cannot open a server that runs in its sandbox, and to hand you the app instead of a
+  `127.0.0.1` address.
+
+### Images up to 8 MP
+
+- An administrator can raise the largest image size from 4 MP to 6 or 8 (Images page, Settings): for new images, upscales, edits and
+  uploads, and in Chat. 8 MP is about a 4K screen (3856x2160), and takes two to three times as long as 4 MP. The setting says which
+  sizes the graphics card has the memory for: about 4.5 GB free for 4 MP, and 6 (Ming-Image) or 6.5 GB (Klein) for 8 MP.
+
+### MoMoE 0.1.9
+
+`./upgrade.sh`, or **Update MoMoE** on the Models page, brings it.
+
+- **DeepSeek-V4.1-Flash-1214**, DeepSeek's December release, is in the MoMoE models tab: it reads pictures and is stronger at using
+  tools (a 223 to 258 GB download).
+- **Qwen4-35B-A3B on a DGX Spark or a Mac:** if you have it, **Update its draft layer** (2 GB, beside the model in the MoMoE models tab)
+  makes it write code about 20% faster, and prose about 10% slower. The model itself is kept.
+- A large drafter that MoMoE does not use on your machine is no longer downloaded, and the size shown includes everything that is.
+
+### Code sandbox
+
+- **A browser to test with.** With Google Chrome or Chromium on the server (Linux), the assistant can open the pages it makes, use
+  them, and look at pictures of them (a model that can see images).
+- Chrome, Node and other programs that reserve much memory and use little run on servers without systemd too.
+- When a command runs out of time, the assistant is told how to run a server.
+- The assistant can read, list and search Rampart's own files (its examples and modules) with the file tools, not only with commands.
+
+### Install
+
+- A Rampart that `setup.sh` installs for Rampart Studio has all of Rampart's modules (about 160 MB more to download). A Rampart you already
+  had is given rampart-chromeview, for the browser.
+- **A MoMoE already on the machine is found** (the `momoe` command's, or in `~/momoe`): `setup.sh` and the Models page offer to use it, or to
+  install a copy for Rampart Studio alone, which is preferred. Studio does not update one that is not its own.
+
+### Fixed
+
+- **Downloads from the MoMoE models tab** no longer fail when MoMoE's list names a version of a Hugging Face repository
+  without the file (Swift IQ3_S: "HTTP 404 after 4 attempts"): Studio takes it from the repository's current version, and checks
+  its size and SHA-256 there. What a failed attempt left behind is cleared before the next one.
+- **Memory no longer makes a long chat slow.** When the assistant saved a preference, the next question had the model read the
+  whole conversation again (a minute or two in a long chat). A chat now keeps the list of saved memories it began with; what
+  is saved during it is in the chat already, and new chats get it. A memory changed elsewhere (the Memory page, another
+  chat) is still told to every chat at its next question.
+- **DeepSeek-V4.1-Flash's new files** (MoMoE 0.1.8 and later) can be downloaded and started: a complete download is no longer taken for an incomplete one, its
+  shared table is not listed as a model, and is deleted with the last model that uses it. On a DGX Spark its drafter is downloaded too
+  (8 GB; faster answers).
+- **An image that failed no longer stays at "Queued"** on the Images page: it says what went wrong.
+- **Ming-Image needs much less GPU memory for large images** (a 4 MP upscale or edit: 2 GB beside the model instead of 5, with the same
+  result). On a 12 GB GPU an upscale to 4 MP could run out of memory, sometimes at the very end.
+- **Chat no longer stops in the middle of a word** before the assistant uses a tool: the last few letters came only when the tool call
+  was written, which for a file can take half a minute. Meanwhile the status line now says what is being written.
+- A file tool called without a path says so, instead of that the path is outside the sandbox.
+
 ## 0.1.6
 
 ### New: memory in Chat

@@ -74,7 +74,7 @@ class MingEngine(Model):
             self.close()  # pinned memory registered so far
             raise
         if left < 0 and budget != math.inf:
-            self.log(f"warning: {(budget / GiB) + working_memory:.1f} GB of GPU memory is not enough; expect out-of-memory errors")
+            self.log(f"warning: {(budget / GiB) + working_memory:.1f} GB of GPU memory is little; large images may run out of it")
         torch.cuda.empty_cache()
         stream = self.dit.layer_stream
         self.log(f"Ming-Image: GPU memory {free / GiB:.1f} GB free, {working_memory:.1f} GB kept for activations; "

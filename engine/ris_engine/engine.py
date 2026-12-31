@@ -96,7 +96,7 @@ class Engine(Model):
         left -= te.gpu_bytes(layers)
         te.place(device, layers)
         if left < 0:
-            log(f"warning: {(budget / GiB) + working_memory:.1f} GB of GPU memory is not enough; expect out-of-memory errors")
+            log(f"warning: {(budget / GiB) + working_memory:.1f} GB of GPU memory is little; large images may run out of it")
         streamed = lambda s: 0 if s is None else len(s.cpu) * s.unit_bytes / GiB
         log(f"GPU memory: {free / GiB:.1f} GB free, {working_memory:.1f} GB kept for activations; on the GPU: "
             f"image model {blocks}/{n_blocks} blocks ({streamed(getattr(self.dit, 'block_stream', None)):.1f} GB streamed), "

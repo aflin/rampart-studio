@@ -381,6 +381,11 @@ function update(uid, id, m) {
     return { saved: get(uid, nid) };
 }
 
+/* the copies of it that chats were given (studio-memorytools.js shown()) */
+function dropShown(uid) {
+    try { require(process.scriptPath + "/lib/studio-store.js").dropShown(uid); } catch (e) {}
+}
+
 /* forget one, with the history it replaced -> {forgotten: n} */
 function forget(uid, id) {
     var t = tables(uid).m, n = 0, ids = [String(id)];
@@ -390,6 +395,7 @@ function forget(uid, id) {
         db().exec("select id from " + t + " where superseded = ?", [cur], { maxRows: 1000 }).rows.forEach(function (r) { ids.push(r.id); });
         n += db().exec("delete from " + t + " where id = ?", [cur]).rowCount || 0;
     }
+    if (n) dropShown(uid);
     return { forgotten: n };
 }
 
@@ -709,6 +715,7 @@ function forgetAll(uid, what) {
     if (what === "memories" || what === "all") {
         unqueue(uid);                    /* chats waiting to be read would bring some of them back */
         n += drop(tb.m);
+        dropShown(uid);
     }
     if (what === "conversations" || what === "all") { n += drop(tb.r); n += drop(tb.s); }
     return n;

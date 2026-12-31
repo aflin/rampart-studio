@@ -12,7 +12,7 @@
    URLs (relative to /apps/ris/):
      me.json        who is signed in, the CSRF token, whether they may switch the model, and
                     enhance: {mode: pup|chat|none, ready, why} (whether Enhance prompt works now)
-     settings.json  administrators: GET -> {imageModelSwitch}; POST {imageModelSwitch}
+     settings.json  administrators: GET -> {imageModelSwitch, maxMp, allSizes, cardFree, fits}; POST {imageModelSwitch, maxMp}
      generate.json  POST {prompt, mode: preview|full, aspect, size, upsample, variety, seed, model?} -> {id, seed}
                     preview: 4 images at ~256x256, from one caption or (variety) one caption each
      upscale.json   POST {id, index, size, prompt?, change?, model?} -> {id}; re-renders image
@@ -45,7 +45,7 @@ var lib = process.scriptPath + "/lib/";
 var images = require(lib + "studio-images.js");
 var store = require(lib + "studio-store.js");
 
-var ENGINE = images.ENGINE, SIZES = images.SIZES, ASPECTS = images.ASPECTS;
+var ENGINE = images.ENGINE, ASPECTS = images.ASPECTS;
 var dims = images.dims, jobRatio = images.jobRatio, uuid4 = images.uuid4;
 var loadJob = images.loadJob, saveJob = images.saveJob, jobFiles = images.jobFiles;
 var submit = images.submit, fail = images.fail;
@@ -86,9 +86,30 @@ function body(req) {
 function me(req) {
     var u = user(req);
     return {json: {user: u.username, admin: isAdmin(req), csrf: u.csrfToken, maySwitch: maySwitch(req),
-                   enhance: captions.status(),
+                   enhance: captions.status(), sizes: images.sizes(),
                    /* the Memory page's link: memory offered here and on for this user */
                    memory: store.settings().memory !== false && store.userRec(u.username).memory.on}};
+}
+
+function llama() { return require(process.scriptPath + "/lib/studio-llamaserver.js"); }
+
+/* the largest size offered.  Above 4 MP an engine on a card with memory of its own keeps more of it free (--max-mp,
+   studio.sh), so there it starts again when that changes; where the GPU shares the system's memory it need not.
+   -> an error or undefined */
+function setMaxMp(size) {
+    var old = images.maxMp(), mp = images.SIZES[size];
+    if (!mp) return "sizes: " + Object.keys(images.SIZES).join(", ");
+    if (mp === old) return;
+    var again = llama().memory().kind === "discrete" && Math.max(4, mp) !== Math.max(4, old);
+    if (again) {
+        var info = images.engineInfo();
+        if (!info.error && (info.active || info.queued)) return "Images are being made: try again when they are done (the image engine has to start again).";
+    }
+    llama().confSet("IMAGE_MAX_MP", String(mp), "the largest images offered, in megapixels (the Images page's Settings)");
+    if (again) {
+        var root = process.scriptPath + "/..";
+        if (!llama().launch(root, ["./studio.sh", "engine-restart"], root + "/engine/restart.log")) return "Saved, but the image engine could not be restarted.";
+    }
 }
 
 function settings(req) {
@@ -98,8 +119,16 @@ function settings(req) {
         var p = body(req);
         if (p.imageModelSwitch !== undefined) s.imageModelSwitch = !!p.imageModelSwitch;
         store.saveSettings(s);
+        if (p.maxMp !== undefined) {
+            var err = setMaxMp(String(p.maxMp));
+            if (err) return {status: 409, json: {error: err}};
+        }
     }
-    return {json: {imageModelSwitch: !!s.imageModelSwitch}};
+    var info = images.engineInfo();
+    return {json: {imageModelSwitch: !!s.imageModelSwitch, maxMp: images.maxMp(), allSizes: Object.keys(images.SIZES),
+                   ownMemory: llama().memory().kind === "discrete",
+                   /* on a card with memory of its own: GB free for the image model, and {model: {size: ok|no}} */
+                   cardFree: info.card_free || null, fits: info.fits || null}};
 }
 
 /* ---- making images ---- */
@@ -113,7 +142,7 @@ function generate(req) {
 
     var aspect = ASPECTS[p.aspect] ? p.aspect : "1:1";
     var kind = p.mode === "full" ? "full" : "preview";
-    var mp = kind === "preview" ? PREVIEW_MP : (SIZES[p.size] || 1);
+    var mp = kind === "preview" ? PREVIEW_MP : images.sizeMp(p.size);
     var wh = dims(aspect, mp);
     var seed = parseInt(p.seed, 10);
     if (isNaN(seed) || seed < 0) seed = images.randomSeed();
@@ -149,7 +178,7 @@ function generate(req) {
    which copied the small preview's garbled small objects into the result.  A preview goes to
    1 MP at PREVIEW_INIT_T (0.941 kept the layout and cleaned up small objects; 0.964 and up
    start to change the layout), and on through 1 MP to bigger sizes: straight from 256 px to
-   2 or 4 MP came out blurred.  A 1 MP or bigger image needs less noise: UPSCALE_INIT_T.  An
+   2 MP and up came out blurred.  A 1 MP or bigger image needs less noise: UPSCALE_INIT_T.  An
    uploaded photo less again, UPLOAD_INIT_T, to stay close to it (faces held up to about 0.85;
    going through 1 MP did not help there), with the user's description as the caption.  The
    page's Change slider overrides these. */
@@ -177,7 +206,7 @@ function upscale(req) {
     var src = files[parseInt(p.index, 10) || 0];
     if (!src) return {status: 404, json: {error: "Unknown image"}};
 
-    var mp = SIZES[p.size] || 1;
+    var mp = images.sizeMp(p.size);
     var ratio = jobRatio(parent);
     var wh = dims(parent.aspect, mp, ratio);
     var index = files.indexOf(src);
@@ -231,7 +260,7 @@ function edit(req) {
 var MAX_UPLOAD = 40 * 1024 * 1024;
 
 /* an uploaded image: written to the image dir as upload_<uuid>; the engine checks it, applies its
-   EXIF rotation, scales it to at most 4 MP and stores it as an img_NNNNN_.png */
+   EXIF rotation, scales it to at most 4 MP (or the largest size offered) and stores it as an img_NNNNN_.png */
 function upload(req) {
     var data = req.body;
     if (!data || !data.length) return {status: 400, json: {error: "No image received."}};
@@ -248,7 +277,7 @@ function status(req) {
     var job = usableJob(req, req.query.id);
     if (!job) return {status: 404, json: {error: "Unknown job"}};
     var r = images.refresh(job);
-    return r.error ? {status: 502, json: {error: r.error}} : {json: r};
+    return r.error && !r.state ? {status: 502, json: {error: r.error}} : {json: r};     /* (a failed job has both) */
 }
 
 /* the user's images, or (administrators, all=1) everyone's, each with its owner */

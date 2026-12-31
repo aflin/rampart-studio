@@ -47,6 +47,31 @@ function dir() {
     return d || ROOT + "/momoe";
 }
 
+/* a MoMoE of the user's own that Studio was told to use (setup.sh, the Models page): Studio never updates it */
+function shared() {
+    try { return /^MOMOE_SHARED="?yes/m.test(readFile(ROOT + "/studio.conf", true)); } catch (e) { return false; }
+}
+
+/* a MoMoE already on this machine that Studio could use, as setup.sh looks for it: the `momoe` command's, or ~/momoe
+   -> {dir, version} or null */
+var foundCache, foundAt = 0;
+function found() {
+    if (WINDOWS || stat(dir())) return null;
+    if (Date.now() - foundAt < 30000) return foundCache;
+    foundAt = Date.now();
+    var hit = null, c = shell("command -v momoe").stdout.trim(), ds = [];
+    try { if (c.charAt(0) === "/") ds.push(realPath(c).replace(/\/[^\/]*$/, "")); } catch (e) {}
+    ds.push((process.env.HOME || "/nowhere") + "/momoe");
+    ds.forEach(function (d) {
+        if (hit || /[\s#"]/.test(d) || !stat(d + "/momoe") || !stat(d + "/setup.py") || !stat(d + "/.venv")) return;
+        var v = null;
+        try { v = JSON.parse(readFile(d + "/RELEASE.json", true)).version; }
+        catch (e) { v = shell("git -C " + quote(d) + " describe --tags --match 'momoe-*' 2>/dev/null").stdout.trim().replace(/^momoe-/, ""); }
+        if (v && recentEnough(v)) hit = { dir: d, version: v };
+    });
+    return (foundCache = hit);
+}
+
 function exe() {
     var d = dir(), e = d + "/momoe" + (WINDOWS ? ".bat" : "");
     return stat(e) ? e : null;
@@ -126,8 +151,51 @@ function fileKey(f) {
     return s ? f + "|" + s.size + "|" + (s.mtime && s.mtime.getTime ? s.mtime.getTime() : s.mtime) : String(f);
 }
 
+/* a file's SHA-256, kept until the file changes (2 GB takes a few seconds) -> hex or null */
+function sha256(f) {
+    var key = fileKey(f), hit = cacheGet("sha256", key);
+    if (hit) return hit;
+    var m = /^\\?([0-9a-f]{64})\b/.exec(shell("sha256sum " + quote(f) + " 2>/dev/null || shasum -a 256 " + quote(f)).stdout);
+    if (m) cachePut("sha256", key, m[1]);
+    return m ? m[1] : null;
+}
+
+/* a file of a model where MoMoE's setup looks for one shared by a family's sizes: beside the model, one folder up, or in
+   a ...-shared folder there -> its path or null */
+function beside(file, name) {
+    var dir = file.replace(/\/[^\/]*$/, ""), up = dir.replace(/\/[^\/]*$/, ""), ds = [dir, up];
+    try { readDir(up).forEach(function (n) { if (/-shared$/.test(n)) ds.push(up + "/" + n); }); } catch (e) {}
+    return ds.filter(function (d) { return stat(d + "/" + name); }).map(function (d) { return d + "/" + name; })[0] || null;
+}
+
+/* a model of MoMoE's list whose files are not all named as parts of it (DeepSeek-V4.1-Flash: part 6 of 6 is the table
+   its sizes share, under a name of its own).  By its first file MoMoE does not take it ("missing beside it"), by its name in
+   the list and the folder it is in it does.  -> {f: family, z: size, dir} when file is its first and all are here, or null */
+function byName(file) {
+    var m = /-00001-of-(\d{5})\.gguf$/i.exec(file), cat, hit = null;
+    if (!m || stat(file.replace(/-00001-of-(\d{5})\.gguf$/i, "-$1-of-$1.gguf"))) return null;
+    cat = catalog();
+    ((cat && cat.families) || []).forEach(function (f) { (f.sizes || []).forEach(function (z) {
+        var fs = z.files || [], first = fs.filter(function (x) { return x.role === "model"; })[0], dir = file.replace(/\/[^\/]*$/, "");
+        if (hit || !first || first.name !== file.split("/").pop() || !fs.some(function (x) { return x.role === "table"; })) return;
+        if (fs.every(function (x) { return x.role === "model" ? stat(dir + "/" + x.name) : x.role !== "table" || beside(file, x.name); }))
+            hit = { f: f, z: z, dir: dir };
+    }); });
+    return hit;
+}
+
+/* what inspect says of such a model, from the list */
+function inspectByName(n) {
+    var d = n.f.drafting || {};
+    return { schema: 1, ok: true, name: n.f.title + " " + n.z.id, family: n.f.id, arch: n.f.arch || null, runs: !!n.f.runs_here, why_not: n.f.why_not || null,
+             engine: n.f.runs_here ? n.f.engine : null, listed: { family: n.f.id, size: n.z.id, key: n.z.key || n.z.id }, ram_gb: n.z.ram_gb || null,
+             prepared_gb: null, images: { possible: !!n.f.images, mmproj: null }, drafting: { possible: d.kind ? [d.kind] : [], draft: null } };
+}
+
 /* whether MoMoE runs this model file (and with these companions), and as what (momoe inspect) */
 function inspect(file, mmproj, draft) {
+    var n = byName(file);
+    if (n) return inspectByName(n);
     var key = [fileKey(file), mmproj ? fileKey(mmproj) : "", draft ? fileKey(draft) : ""].join("#");
     var hit = cacheGet("inspect", key);
     if (hit) return hit;
@@ -142,12 +210,17 @@ function inspect(file, mmproj, draft) {
 /* the setup options for this model on GPU gpu (momoe options): [{flag, label, type, choices, default,
    applies, why, applies_if, ...}] with an estimate */
 function options(file, gpu) {
-    var key = fileKey(file) + "#" + (gpu || "");
+    var n = byName(file), d = n && n.f.drafting, noDrafter = !!(d && d.file && !beside(file, d.file));
+    var key = fileKey(file) + "#" + (gpu || "") + (noDrafter ? "#nodrafter" : "");
     var hit = cacheGet("options", key, 3600000);
     if (hit) return hit;
-    var a = ["options", "--gguf", file, "--json"];
+    var a = ["options"].concat(n ? ["--family", n.f.id, "--model", n.z.id] : ["--gguf", file], "--json");
     if (gpu !== undefined && gpu !== null && gpu !== "") a.push("--gpu", String(gpu));
     var r = run(a);
+    /* its drafter is a file of its own, which setup wants to find there */
+    if (noDrafter) (r.options || []).forEach(function (o) {
+        if (o.flag === "--draft") { o.applies = false; o.why = "its drafter, " + d.file + ", is not here"; }
+    });
     if (r.schema && r.ok) cachePut("options", key, r);
     return r;
 }
@@ -208,15 +281,19 @@ function jobPid() {
 /* the flags setup gets for config c ({model, mmproj, draft: {file}, gpu, momoe: {flag: value}}, port):
    Studio's own (the files, the port, the GPU, in place, no questions), then the chosen options */
 function setupArgs(c, port) {
-    var a = ["setup", "--gguf", c.model, "--leave-model-folder", "--config-name", configName(c.model),
-             "--yes", "--no-start", "--port", String(port), "--json", "--progress-file", JOB.replace(/-job$/, "-progress.jsonl")];
-    var gpu = String(c.gpu || "");
+    var n = byName(c.model), gpu = String(c.gpu || ""), o = c.momoe || {}, drafter = n && (n.f.drafting || {}).file;
+    var a = ["setup"].concat(n ? ["--family", n.f.id, "--model", n.z.id, "--gguf-dir", n.dir] : ["--gguf", c.model]);
+    a.push("--leave-model-folder", "--config-name", configName(c.model),
+           "--yes", "--no-start", "--port", String(port), "--json", "--progress-file", JOB.replace(/-job$/, "-progress.jsonl"));
     if (gpu.indexOf(",") > 0) a.push("--gpus", gpu); else if (gpu !== "") a.push("--gpu", gpu);
-    a.push("--mmproj", c.mmproj || "none");
-    var o = c.momoe || {};
-    if (c.draft && c.draft.file) a.push("--draft", c.draft.file);
-    else if (o["--draft"]) a.push("--draft", String(o["--draft"]));
-    else a.push("--draft", "off");
+    if (n)          /* a model by its name uses the files of the list: no --mmproj or --draft FILE with it */
+        a.push("--draft", drafter && beside(c.model, drafter) && (c.draft || o["--draft"] === "on") ? "on" : "off");
+    else {
+        a.push("--mmproj", c.mmproj || "none");
+        if (c.draft && c.draft.file) a.push("--draft", c.draft.file);
+        else if (o["--draft"]) a.push("--draft", String(o["--draft"]));
+        else a.push("--draft", "off");
+    }
     for (var f in o) {
         if (f === "--draft" || f === "--mmproj") continue;
         var v = o[f];
@@ -369,6 +446,7 @@ function install(action, launch) {
     if (action === "install" && stat(d)) return rel ? { error: "MoMoE is installed already: update it instead" } :
                                                        { error: d + " exists and is not a MoMoE release (studio.conf MOMOE_DIR picks another folder)" };
     if (action !== "install" && action !== "update") return { error: "install or update" };
+    if (action === "update" && shared()) return { error: d + " is not Rampart Studio's own copy: update it there, with its ./update.sh" };
     if (jobPid() || (installed() && serverStatus(true).running)) return { error: "MoMoE runs the chat model now: stop it first (it starts again afterwards with its Start button)" };
     var exports = "export " + env() + "; ", script;
     if (WINDOWS)
@@ -396,6 +474,7 @@ function remove(file) {
     return run(["remove", name, "--yes", "--json"]);
 }
 
-module.exports = { dir: dir, available: available, installed: installed, why: why, version: version, inspect: inspect, options: options, catalog: catalog,
+module.exports = { dir: dir, available: available, installed: installed, why: why, version: version, shared: shared, found: found, inspect: inspect, options: options, catalog: catalog, sha256: sha256,
                    serverStatus: serverStatus, configName: configName, start: start, stop: stop, status: status,
-                   logTail: logTail, remove: remove, jobPid: jobPid, install: install, installState: installState, installLog: installLog };
+                   logTail: logTail, remove: remove, jobPid: jobPid, install: install, installState: installState, installLog: installLog,
+                   _test: { setupArgs: setupArgs, byName: byName } };

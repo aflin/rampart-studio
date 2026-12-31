@@ -10,7 +10,7 @@
                    "loading" while the engine switches to it
   GET  /info                                                        -> loop load, the models and which is loaded
   GET  /status?id=ID                                                -> request state, per-image progress, files
-  POST /import     {"name": "upload_<uuid>"}  (a file in --out)  -> {"file", "width", "height"}
+  POST /import     {"name": "upload_<uuid>", "max_mp": 4}  (a file in --out)  -> {"file", "width", "height"}
   POST /cancel     {"id"}
   POST /load       {"model"}  load it as soon as nothing else is waiting or running; requests
                    without a model then use it
@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/generate":
                 return self._send(200, {"id": self.engine.submit(body)})
             if url.path == "/import":
-                return self._send(200, self.engine.import_upload(str(body.get("name", ""))))
+                return self._send(200, self.engine.import_upload(str(body.get("name", "")), body.get("max_mp") or 4))
             if url.path == "/load":
                 self.engine.want(str(body.get("model", "")))
                 return self._send(200, {"ok": True})
@@ -168,15 +168,21 @@ def main():
     p.add_argument("--gpu-memory", type=float, default=None, metavar="GB",
                    help="GPU memory the engine may use, a hard limit (default: what is free when it starts, less 0.5 GB); "
                         "model weights that do not fit stream from CPU memory")
-    p.add_argument("--working-memory", type=float, default=2.5, metavar="GB",
-                   help="part of it kept for activations (default 2.5, enough for 4 MP images)")
+    p.add_argument("--max-mp", type=float, default=4, metavar="MP",
+                   help="the largest images that will be asked for (default 4; at most 8): sets --working-memory's default")
+    p.add_argument("--working-memory", type=float, default=None, metavar="GB",
+                   help="part of it kept for activations (default 2.5, enough for 4 MP images; for larger ones (--max-mp) "
+                        "up to 5.2 for Klein and 4.4 for Ming-Image at 8 MP)")
     p.add_argument("--quantize", default="8", choices=["4", "8", "none"],
                    help="Mac: bits for Klein's image model and text encoder (default 8; none: 16-bit)")
     p.add_argument("--cache-gb", type=float, default=8.0,
                    help="Mac: freed GPU memory MLX keeps for reuse (default 8)")
     args = p.parse_args()
 
-    from ris_engine.base import EngineBase
+    def working_memory(model):      # what the steps and decoding an image take grows with its size
+        return args.working_memory or working_gb(model, args.max_mp)
+
+    from ris_engine.base import EngineBase, working_gb
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     unknown = [m for m in models if m not in ("klein", "ming")]
     if not models or unknown:
@@ -195,7 +201,7 @@ def main():
                 from ris_engine.engine import Engine
                 log(f"DiT weights: {args.dit or default_dit()}")
                 return Engine(args.dit or default_dit(), args.text_encoder, args.ae, args.device, not args.no_compile,
-                              log=log, gpu_memory=args.gpu_memory, working_memory=args.working_memory)
+                              log=log, gpu_memory=args.gpu_memory, working_memory=working_memory("klein"))
         engine.add_model("klein", "FLUX 3 Image Klein", load_klein, can_edit=True)
     def add_ming():
         if MAC:
@@ -210,7 +216,7 @@ def main():
                 weights = os.path.join(ROOT, "weights", "ming-image")
                 log(f"Ming-Image-0.2-Design, weights: {weights}")
                 return MingEngine(weights, args.device, log=log, gpu_memory=args.gpu_memory,
-                                  working_memory=args.working_memory)
+                                  working_memory=working_memory("ming"))
         engine.add_model("ming", "Ming-Image", load_ming, can_edit=True)
     # in --models order: the first is loaded at start, and is what a request without a model falls back to
     for name in models:

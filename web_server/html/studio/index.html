@@ -194,6 +194,9 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
     <h3>Images (administrators)</h3>
     <label><input type="checkbox" id="setModelSwitch"> <span>Users may switch the image model.
       <br><small>A switch unloads the other model for everyone, once the images in progress are done.</small></span></label>
+    <label><span>Largest image <select id="setMaxMp"></select>
+      <br><small>6 and 8 MP take about two and three times as long as 4 MP.<span id="maxMpCard" hidden> Changing this may start the
+      image engine again.</span><span id="maxMpFits"></span></small></span></label>
     <p id="settingsNote"></p>
   </div>
   <h3>Account</h3>
@@ -223,7 +226,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   var API = "/apps/ris/";
   var MODES = [["preview", "4 previews"], ["full", "Full size"]];
   var ASPECTS = ["1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16"];
-  var SIZES = [["1", "1 MP"], ["2", "2 MP"], ["4", "4 MP"]];
+  var SIZES = [["1", "1 MP"], ["2", "2 MP"], ["4", "4 MP"]];     // up to the administrators' maximum: showSizes()
   /* how long an upscale to SIZE MP takes on this machine with a model, for the button hints: the
      median of the last five finished the same way (from a preview, which runs more steps and goes through
      1 MP for bigger sizes, or from a full-size image), or null before there is one */
@@ -301,7 +304,13 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   }
   chips($("modes"), MODES, "mode", syncMode);
   chips($("aspects"), ASPECTS, "aspect");
-  chips($("sizes"), SIZES, "size");
+  function showSizes(list) {
+    if (list && list.length) SIZES = list.map(function (s) { return [s, s + " MP"]; });
+    if (!SIZES.some(function (s) { return s[0] === prefs.size; })) prefs.size = SIZES[SIZES.length - 1][0];
+    $("sizes").textContent = "";
+    chips($("sizes"), SIZES, "size");
+  }
+  showSizes();
   $("upsample").checked = !!prefs.upsample;
   $("upsample").onchange = function () { prefs.upsample = this.checked; savePrefs(); syncMode(); };
   $("variety").checked = !!prefs.variety;
@@ -500,6 +509,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
         else if (s.state === "enhancing") label.textContent = "Enhancing prompt…";
         else if (s.state === "waiting") label.textContent = "Waiting for the GPU (the chat model is stepping aside)…";
         else if (s.loading) label.textContent = "Loading " + s.loading + "…";
+        else if (s.error && !s.state) label.textContent = s.error;     // no answer about it now: asked again
         else label.textContent = "Queued" + (s.ahead ? " (" + s.ahead + " ahead)" : "");
         setTimeout(poll, 700);
       }).catch(function () { if (!canceled) setTimeout(poll, 2000); });
@@ -972,7 +982,23 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   function setupSettings() {
     $("settingsBtn").onclick = function () {
       $("adminSettings").hidden = !me.admin; $("usersLink").hidden = !me.admin; $("settingsNote").textContent = "";
-      if (me.admin) get("settings.json").then(function (s) { $("setModelSwitch").checked = !!s.imageModelSwitch; });
+      if (me.admin) get("settings.json").then(function (s) {
+        $("setModelSwitch").checked = !!s.imageModelSwitch;
+        /* what the engine reckons this card manages: "no" for every model, or only for some */
+        var names = Object.keys(s.fits || {}), of = function (z, w) { return names.filter(function (n) { return s.fits[n][z] === w; }); };
+        $("setMaxMp").innerHTML = s.allSizes.map(function (z) {
+          var no = of(z, "no");
+          return '<option value="' + z + '">' + z + ' MP' + (!names.length ? "" : no.length === names.length ? " (will probably fail)" :
+                 no.length ? " (will probably fail with " + esc(no.map(modelLabel).join(", ")) + ")" : "") + '</option>';
+        }).join("");
+        $("setMaxMp").value = String(s.maxMp);
+        $("maxMpCard").hidden = !s.ownMemory;
+        $("maxMpFits").textContent = !names.length ? "" : " This card had " + s.cardFree + " GB free for the image model. " + names.map(function (n) {
+          var last = function (w) { return s.allSizes.filter(function (z) { return s.fits[n][z] !== w; }).pop(); };
+          var most = last("no");
+          return modelLabel(n) + ": " + (most ? "up to " + most + " MP" : "probably too little memory for any size");
+        }).join("; ") + ".";
+      });
       $("settings").showModal();
     };
     $("settingsClose").onclick = function () { $("settings").close(); };
@@ -982,6 +1008,18 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
       }).catch(function (e) { $("settingsNote").textContent = e.message; });
     };
   }
+  $("setMaxMp").onchange = function () {
+    var sel = this;
+    $("settingsNote").textContent = "Saving…";
+    post("settings.json", { maxMp: sel.value }).then(function (s) {
+      if (s.error) throw new Error(s.error);
+      $("settingsNote").textContent = "Saved.";
+      return get("me.json").then(function (info) { me.sizes = info.sizes; showSizes(info.sizes); });
+    }).catch(function (e) {
+      $("settingsNote").textContent = e.message;
+      get("settings.json").then(function (s) { sel.value = String(s.maxMp); });
+    });
+  };
   /* with the chat model writing captions, Enhance prompt comes and goes with it: look again now and then */
   function recheckEnhance() {
     if (!me || !me.enhance || me.enhance.mode !== "chat" || document.hidden) return;
@@ -991,6 +1029,7 @@ body.dragging .composer { outline: 2px dashed var(--accent); outline-offset: 4px
   document.addEventListener("visibilitychange", recheckEnhance);
   get("me.json").then(function (info) {
     me = info;
+    showSizes(info.sizes);
     syncEnhance();
     $("who").textContent = me.user + (me.admin ? " (administrator)" : "");
     $("modelsNav").hidden = !me.admin;

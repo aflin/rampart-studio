@@ -25,7 +25,19 @@ var ASPECTS = {
     "1:1": [1, 1], "4:3": [4, 3], "3:4": [3, 4], "3:2": [3, 2],
     "2:3": [2, 3], "16:9": [16, 9], "9:16": [9, 16]
 };
-var SIZES = { "1": 1, "2": 2, "4": 4 };   // megapixels
+var SIZES = { "1": 1, "2": 2, "4": 4, "6": 6, "8": 8 };   // megapixels
+
+/* the largest size offered (studio.conf IMAGE_MAX_MP, the Images page's Settings), and the sizes up to it ("1", "2"...) */
+function maxMp() {
+    var v = require(process.scriptPath + "/lib/studio-llamaserver.js").confValue("IMAGE_MAX_MP");
+    return SIZES[v] || 4;
+}
+function sizes() {
+    var m = maxMp();
+    return Object.keys(SIZES).filter(function (s) { return SIZES[s] <= m; });
+}
+/* the megapixels for a size asked for: 1 when it is none, never more than is offered */
+function sizeMp(size) { return Math.min(SIZES[String(size)] || 1, maxMp()); }
 var PREVIEW_MP = 0.0625;   // 256x256 at 1:1
 var PREVIEW_COUNT = 4;
 
@@ -40,7 +52,7 @@ function dims(aspect, mp, ratio) {
     h = Math.max(64, h * fit);
     w = Math.round(w / 16) * 16;
     h = Math.round(h / 16) * 16;
-    // rounding up can pass the engine's limit (4 MP at 3:2 would be 2512x1680)
+    // rounding up can pass the size asked for (4 MP at 3:2 would be 2512x1680)
     while (w * h > px) {
         if (w >= h) w -= 16;
         else h -= 16;
@@ -292,13 +304,13 @@ function cancelJob(job) {
 /* ---- making images ---- */
 
 /* an image (bytes of a PNG, JPEG, ...) added as an "upload" job of owner: the engine checks it,
-   applies its EXIF rotation and scales it to at most 4 MP.  -> the job, or {error, status} */
+   applies its EXIF rotation and scales it to the largest size offered.  -> the job, or {error, status} */
 function importImage(owner, bytes, filename, extra) {
     var name = "upload_" + uuid4(), path = imageDir + "/" + name;
     var fh = fopen(path, "w");
     fwrite(fh, bytes);
     fclose(fh);
-    var res = curl.fetch(ENGINE + "/import", {postJSON: {name: name}, maxTime: 60});
+    var res = curl.fetch(ENGINE + "/import", {postJSON: {name: name, max_mp: Math.max(4, maxMp())}, maxTime: 60});
     var r = {};
     try { r = JSON.parse(res.text); } catch (e) {}
     if (stat(path)) rmFile(path);
@@ -314,10 +326,10 @@ function importImage(owner, bytes, filename, extra) {
 }
 
 /* a full-size image from a prompt as written (no prompt enhancement); opts: {owner, prompt,
-   aspect, size (MP: 1, 2 or 4), seed, model, source}.  -> the job, or {error} */
+   aspect, size (MP: sizes()), seed, model, source}.  -> the job, or {error} */
 function createImage(opts) {
     var aspect = ASPECTS[opts.aspect] ? opts.aspect : "1:1";
-    var mp = SIZES[String(opts.size)] || 1;
+    var mp = sizeMp(opts.size);
     var wh = dims(aspect, mp);
     var seed = parseInt(opts.seed, 10);
     if (isNaN(seed) || seed < 0) seed = randomSeed();
@@ -340,7 +352,7 @@ function createEdit(opts) {
     if (!src) return {error: "Unknown image"};
     var prompt = String(opts.prompt || "").trim();
     if (!prompt) return {error: "Describe the change first."};
-    var mp = SIZES[String(opts.size)] || 1;
+    var mp = sizeMp(opts.size);
     var ratio = jobRatio(parent);
     var wh = dims(parent.aspect, mp, ratio);
     var seed = parseInt(opts.seed, 10);
@@ -379,7 +391,7 @@ function available() {
 }
 
 module.exports = {
-    ENGINE: ENGINE, ASPECTS: ASPECTS, SIZES: SIZES, PREVIEW_MP: PREVIEW_MP, PREVIEW_COUNT: PREVIEW_COUNT,
+    ENGINE: ENGINE, ASPECTS: ASPECTS, SIZES: SIZES, maxMp: maxMp, sizes: sizes, sizeMp: sizeMp, PREVIEW_MP: PREVIEW_MP, PREVIEW_COUNT: PREVIEW_COUNT,
     imageDir: imageDir, dims: dims, jobRatio: jobRatio, uuid4: uuid4, randomSeed: randomSeed,
     jobFile: jobFile, loadJob: loadJob, saveJob: saveJob, updateJob: updateJob, jobExists: jobExists,
     removeJob: removeJob, jobFiles: jobFiles, isImageName: isImageName, removeImages: removeImages,

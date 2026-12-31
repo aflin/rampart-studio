@@ -52,6 +52,8 @@ var DEFS = [
 ];
 
 function definitions() {
+    var sizes = images.sizes();
+    DEFS.forEach(function (d) { d["function"].parameters.properties.size["enum"] = sizes; });
     return DEFS;
 }
 
@@ -87,7 +89,7 @@ function latestImage(turn) {
 /* the size (MP) nearest the image's own */
 function nearestSize(mp) {
     var best = "1";
-    ["1", "2", "4"].forEach(function (s) {
+    images.sizes().forEach(function (s) {
         if (Math.abs(Math.log(+s / (mp || 1))) < Math.abs(Math.log(+best / (mp || 1)))) best = s;
     });
     return best;

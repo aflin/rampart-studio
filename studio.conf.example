@@ -49,6 +49,9 @@ GPU_TURNS=auto         # the chat model and the image model taking turns on one 
                        # at most GPU_TURNS_MAC_GB GiB; on: always; off: keep both loaded
 GPU_TURNS_NVIDIA_GB=24
 GPU_TURNS_MAC_GB=32
+IMAGE_MAX_MP=4         # the largest images offered, in megapixels: 1, 2, 4, 6 or 8 (the Images page's Settings).  On a
+                       # card with memory of its own more than 4 keeps more of it free, so on a small card
+                       # part of the image model streams from CPU memory (hardly slower)
 ENGINE_ARGS=           # extra engine options; see: engine/engine.sh help server
                        # (on a Mac: --quantize 4|8|none, Klein's bits, default 8 (Ming-Image's weights
                        # come in 8 bits); --cache-gb GB, default 8, the freed GPU memory MLX keeps for reuse)

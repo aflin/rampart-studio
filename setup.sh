@@ -417,7 +417,52 @@ elif [ -n "$gpu_list" ]; then
     momoe_why="the cards here have more than 32 GB, so most models fit on them"
 fi
 valid_yn() { case $1 in yes|no|y|n) return 0 ;; *) return 1 ;; esac; }
-if [ -z "$MOMOE" ] && [ -f "$momoe_dir/RELEASE.json" ]; then
+MIN_MOMOE=0.1.5        # as MIN_VERSION in web_server/lib/studio-momoe.js
+momoe_version() {   # of the MoMoE in folder $1: a release's, or a git clone's from its tags; empty when it cannot be told
+    if [ -f "$1/RELEASE.json" ]; then sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/RELEASE.json" | head -n 1
+    else git -C "$1" describe --tags --match 'momoe-*' 2>/dev/null | sed 's/^momoe-//' || true; fi
+}
+# a MoMoE already on this machine, the `momoe` command's or in ~/momoe, that Studio could use -> momoe_found, momoe_found_v
+# (not on Windows, where MoMoE's setup moves model files between the installs it knows of)
+momoe_found= momoe_found_v=
+momoe_shared=$(conf_get MOMOE_SHARED)
+if [ $PLATFORM != windows ] && [ -z "$(conf_get MOMOE_DIR)" ] && [ ! -e "$momoe_dir" ]; then
+    c=$(command -v momoe || true)
+    for d in "${c:+$(dirname "$(resolve "$c" 2>/dev/null)")}" "$HOME/momoe"; do
+        [ -n "$d" ] && [ -x "$d/momoe" ] && [ -f "$d/setup.py" ] || continue
+        v=$(momoe_version "$d")
+        if [ -z "$v" ]; then echo "MoMoE: one is in $d, but not which version, so Rampart Studio does not offer to use it"
+        elif ! ver_ge "$v" $MIN_MOMOE; then echo "MoMoE: $v is in $d; Rampart Studio needs $MIN_MOMOE or newer"
+        elif [ ! -d "$d/.venv" ]; then echo "MoMoE: $v is in $d, but is not set up (momoe setup)"
+        elif [[ $d == *[[:space:]#\"]* ]]; then continue       # studio.conf could not hold it
+        else momoe_found=$d momoe_found_v=$v; break; fi
+    done
+fi
+valid_momoe() { case $1 in fresh|use|no) return 0 ;; *) return 1 ;; esac; }
+if [ "$momoe_shared" = yes ]; then
+    echo "MoMoE: the copy in $momoe_dir, which is not Rampart Studio's own, so it is left as it is (update it with its"
+    echo "       ./update.sh).  For a copy of Studio's own: remove MOMOE_DIR and MOMOE_SHARED from studio.conf, then ./setup.sh --momoe"
+    MOMOE=0
+elif [ -n "$momoe_found" ] && [ "$MOMOE" != 0 ] && [ -t 0 ] && [ $PLATFORM != cpu ]; then
+    say "MoMoE (Enter keeps the value in brackets)"
+    echo "  A second engine for the chat model, beside llama.cpp, for large mixture-of-experts models on one"
+    echo "  graphics card plus system RAM. MoMoE $momoe_found_v is already on this machine, in $momoe_found."
+    echo "    fresh  a copy for Rampart Studio alone, in $momoe_dir (about 0.8 GB). Preferred: Studio then updates it"
+    echo "           with itself, and neither changes the other"
+    echo "    use    the one that is there. You update it yourself; Studio adds its models' settings to it"
+    echo "    no     without MoMoE"
+    [ -n "$momoe_why" ] && echo "This machine: $rec_momoe ($momoe_why)"
+    d=fresh; [ "$MOMOE" = 1 ] || [ $rec_momoe = yes ] || d=no
+    a=$(ask "MoMoE (fresh/use/no)" $d valid_momoe)
+    case $a in
+        fresh) MOMOE=1 ;;
+        use) MOMOE=0 momoe_dir=$momoe_found
+             conf_set MOMOE_DIR "$momoe_found" "the MoMoE Rampart Studio uses (empty: ./momoe)"
+             conf_set MOMOE_SHARED yes "MOMOE_DIR is not Studio's own: Studio does not update it"
+             echo "MoMoE $momoe_found_v in $momoe_found: the Models page offers it as an engine for the chat model." ;;
+        *) MOMOE=0 ;;
+    esac
+elif [ -z "$MOMOE" ] && [ -f "$momoe_dir/RELEASE.json" ]; then
     echo "MoMoE: installed in $momoe_dir (./setup.sh --momoe, or the Models page, updates it)"
 elif [ -z "$MOMOE" ] && [ -t 0 ] && [ $PLATFORM != cpu ]; then
     say "MoMoE (Enter keeps the value in brackets)"
@@ -475,7 +520,7 @@ fi
 # The first rampart of at least MIN_RAMPART from: $RAMPART, the one setup.sh chose before
 # (studio.conf), ./rampart, the PATH, ~/.rampart and /usr/local/rampart.  With none,
 # install one for Rampart Studio alone into ./rampart.  Its modules come from its own tree.
-MIN_RAMPART=0.8.1      # 0.8.1: rampart-sql's helper no longer holds the server's client connections open (chat memory)
+MIN_RAMPART=0.8.2      # 0.8.2: single-file apps of more than one file run (studio-bundle.py)
 RAMPART_INSTALLER=${RAMPART_INSTALLER:-https://get.rampart.dev/}
 rampart_version() { "$1" --version 2>/dev/null | awk '$1 == "version:" { print $2; exit }'; }
 
@@ -546,7 +591,15 @@ echo "rampart $(rampart_version "$RAMPART") at $RAMPART_HOME"
 # modules, by exact package name (an alias like rampart-llamacpp asks which build).  On
 # Linux the enhancer needs llama.cpp's CUDA 13 build, which runs on the CUDA libraries
 # installed with PyTorch into engine/pylib (studio.sh puts them on LD_LIBRARY_PATH).
-modules=()
+modules=() extra=()
+# a rampart of Rampart Studio's own gets every module (without the CUDA builds, chosen below): the chat's model can read
+# about all of them and write programs with them in its sandbox.  Another one is only given what Studio uses, and
+# rampart-chromeview (0.4 MB), with which the model tries the web pages it makes in a browser.
+if [ "$RAMPART_HOME" -ef "$ROOT/rampart" ]; then
+    [ -e "$RAMPART_HOME/modules/rampart-chromeview.js" ] && [ -e "$RAMPART_HOME/modules/rampart-treesitter.so" ] || modules+=(all)
+elif [ ! -e "$RAMPART_HOME/modules/rampart-chromeview.js" ]; then
+    extra+=(rampart-chromeview)
+fi
 [ -e "$RAMPART_HOME/bin/python3r$CMD" ] && [ -e "$RAMPART_HOME/bin/pip3r$CMD" ] \
     && [ -e "$RAMPART_HOME/modules/rampart-python.so" ] || modules+=(rampart-python)
 # not in a basic install (rampart 0.8.0's installer leaves them for rampart --install): sign-in
@@ -572,6 +625,14 @@ elif [ $PLATFORM = linux ]; then
     esac
 else
     [ -e "$RAMPART_HOME/modules/rampart-llamacpp.so" ] || modules+=(rampart-langtools)
+fi
+if [ ${#extra[@]} -gt 0 ]; then         # good to have: nothing stops without it
+    if [ -w "$RAMPART_HOME/bin" ] && [ -w "$RAMPART_HOME/modules" ]; then
+        "$RAMPART" --install "${extra[@]}" || echo "note: rampart --install ${extra[*]} failed; the chat's model cannot try its web pages in a browser"
+    else
+        echo "note: ${extra[*]} is not in $RAMPART_HOME, which you cannot write to; to let the chat's model try its web pages"
+        echo "      in a browser:  sudo $RAMPART --install ${extra[*]}"
+    fi
 fi
 if [ ${#modules[@]} -gt 0 ]; then
     if [ -w "$RAMPART_HOME/bin" ] && [ -w "$RAMPART_HOME/modules" ]; then

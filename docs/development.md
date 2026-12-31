@@ -56,6 +56,8 @@ step with it.
                              studio-sandbox-supervisor.py, studio-netproxy.py: the code sandbox,
                              the chat's code tools, their file operations, what runs them inside
                              it, and the proxy for its internet access;
+                             studio-rampart-builds.js, studio-bundle.py: single-file apps
+                             (Rampart for other systems, and putting them together);
                              studio-gputurns.js: the chat model and the image model taking turns;
                              studio-memory.js, studio-memorytools.js, studio-memorylearn.js:
                              memory (the store, the chat's memory tools, reading idle chats);
@@ -87,7 +89,7 @@ step with it.
 cannot edit is refused. `refs` are reference images for editing. `init` starts from an existing image noised to
 `init_t` instead of from pure noise, and runs only the steps below that level. `via` lists sizes to render
 first: each result is scaled up and noised to `via_t` to start the next, which keeps large upscales sharp
-(Studio upscales a 256 px preview to 1 MP at `init_t` 0.941, then to 2 or 4 MP at `via_t` 0.85). `steps` and
+(Studio upscales a 256 px preview to 1 MP at `init_t` 0.941, then to 2 MP and up at `via_t` 0.85). `steps` and
 per-image `step` in the status count all sizes. File names refer to the engine's output directory.
 
 [Back to the README](../README.md)

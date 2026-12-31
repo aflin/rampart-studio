@@ -10,6 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+STRIP, MARGIN = 32, 16  # rows of latents (8 pixels each) decoded or encoded at once, and of surroundings around them
 SCALE = 8.0064  # latents are (mu - 0) * SCALE; vae/config.json scaling_factor, shift 0
 Z = 16
 
@@ -119,11 +120,32 @@ class MingVAE:
         move(self)
         self.device, self.dtype = device, dtype
 
+    def _strips(self, layers, x, rows, step, margin):
+        """layers(x) a strip of rows at a time, each with margin rows of its surroundings, into one
+        output.  Convolutions, resampling and a norm over channels only see their
+        neighbourhood, so with a margin that covers what they see the result is that of the whole."""
+        height, out = x.shape[2], None
+        for a in range(0, height, step):
+            b = min(a + step, height)
+            top, bottom = max(0, a - margin), min(height, b + margin)
+            y = layers(x[:, :, top:bottom])
+            y = y[:, :, rows(a - top):rows(a - top) + rows(b - a)]
+            if out is None:
+                out = y.new_empty((*y.shape[:2], rows(height), y.shape[3]))
+            out[:, :, rows(a):rows(a) + y.shape[2]] = y
+            del y
+        return out
+
     @torch.no_grad()
     def encode(self, pixels):
         """pixels (4, H, W) in [-1, 1] (RGBA) -> latent (16, H/8, W/8) float32, scaled"""
-        x = run(self.enc_conv1, pixels[None].to(self.device, self.dtype))
-        for layer in self.enc_down + self.enc_mid:
+        def down(x):
+            x = run(self.enc_conv1, x.to(self.device, self.dtype))
+            for layer in self.enc_down:
+                x = layer(x)
+            return x
+        x = self._strips(down, pixels[None], lambda n: n // 8, 8 * STRIP, 8 * MARGIN)
+        for layer in self.enc_mid:
             x = layer(x)
         x = run(self.enc_head, F.silu(rms(x, self.enc_head_g)))
         mu = run(self.quant, x)[:, :Z]
@@ -134,7 +156,12 @@ class MingVAE:
         """latent (16, h, w) float32, scaled -> pixels (4, 8h, 8w) float32 in [-1, 1] (RGBA)"""
         x = run(self.post_quant, (latent / SCALE)[None].to(self.device, self.dtype))
         x = run(self.dec_conv1, x)
-        for layer in self.dec_mid + self.dec_up:
+        for layer in self.dec_mid:
             x = layer(x)
-        x = run(self.dec_head, F.silu(rms(x, self.dec_head_g)))
+
+        def up(x):
+            for layer in self.dec_up:
+                x = layer(x)
+            return run(self.dec_head, F.silu(rms(x, self.dec_head_g)))
+        x = self._strips(up, x, lambda n: n * 8, STRIP, MARGIN)
         return x[0].float().clamp(-1, 1)

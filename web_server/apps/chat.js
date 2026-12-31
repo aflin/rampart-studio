@@ -70,9 +70,9 @@ module.exports = {
         return store.save(user, b.conv, req.userAuth.authLevel === 0) ? { json: { ok: true } } : fail(400, "not a conversation");
     },
 
-    /* a folder of one of this user's chat sandboxes, as a .zip: ?conv=&path= ("" for the whole home) */
+    /* a folder of one of this user's chat sandboxes, as a .zip (or as=tar.gz): ?conv=&path= ("" for the whole home) */
     "/sandbox-zip": function (req) {
-        var a = sandbox.archive(req.userAuth.username, String(req.params.conv || ""), String(req.params.path || ""));
+        var a = sandbox.archive(req.userAuth.username, String(req.params.conv || ""), String(req.params.path || ""), req.params.as === "tar.gz");
         if (a.error) return { txt: a.error, status: 404 };
         return { bin: a.data, headers: { "Content-Type": a.type, "X-Content-Type-Options": "nosniff",
                  "Cache-Control": "private, no-store", "Content-Security-Policy": "sandbox",

@@ -47,6 +47,14 @@ class Rope:
         return torch.cat([table[ids[:, i]] for i, table in enumerate(self.tables)], dim=-1)
 
 
+SLICE = 8192  # tokens computed at once where each stands alone (all but the attention itself): a 4 MP edit has 33,000,
+              # whose feed-forward at once took more than the 2.5 GB kept for activations.  A 1 MP image fits in one
+
+
+def slices(n):
+    return [slice(a, min(a + SLICE, n)) for a in range(0, n, SLICE)]
+
+
 def grid(f, h, w, start, device):
     """(f*h*w, 3) positions: axis 0 from start + frame, axes 1-2 the row and column."""
     ff, hh, ww = torch.meshgrid(torch.arange(f, device=device), torch.arange(h, device=device),
@@ -77,14 +85,19 @@ class Block(nn.Module):
     def attention(self, x, freqs, segments):
         """segments: [(start, end)] of the packed samples, each attending to itself only"""
         n = x.shape[0]
-        q, k, v = linear(self.qkv, x).view(n, 3, HEADS, HEAD_DIM).unbind(1)
-        q = rotate(rms_norm(q, self.q_norm, 1e-5), freqs)
-        k = rotate(rms_norm(k, self.k_norm, 1e-5), freqs)
+        q, k, v = (torch.empty((n, HEADS, HEAD_DIM), dtype=torch.bfloat16, device=x.device) for _ in range(3))
+        for s in slices(n):
+            qs, ks, vs = linear(self.qkv, x[s]).view(-1, 3, HEADS, HEAD_DIM).unbind(1)
+            q[s] = rotate(rms_norm(qs, self.q_norm, 1e-5), freqs[s])
+            k[s] = rotate(rms_norm(ks, self.k_norm, 1e-5), freqs[s])
+            v[s] = vs
+        del x
         o = torch.empty_like(q)
         for a, b in segments:
             o[a:b] = F.scaled_dot_product_attention(q[a:b].transpose(0, 1)[None], k[a:b].transpose(0, 1)[None],
                                                     v[a:b].transpose(0, 1)[None])[0].transpose(0, 1)
-        return linear(self.out, o.reshape(n, DIM))
+        del q, k, v
+        return torch.cat([linear(self.out, o[s].reshape(-1, DIM)) for s in slices(n)])
 
     def ffn(self, x):
         return linear(self.w2, F.silu(linear(self.w1, x)) * linear(self.w3, x))
@@ -92,14 +105,24 @@ class Block(nn.Module):
     def forward(self, x, freqs, t_emb=None, segments=None):
         """x (L, DIM) bf16, packed samples (segments; default one); t_emb (256,) bf16 for a modulated layer."""
         segments = segments or [(0, x.shape[0])]
-        if self.modulation is None:
-            x = x + rms_norm(self.attention(rms_norm(x, self.attention_norm1, NORM_EPS), freqs, segments), self.attention_norm2, NORM_EPS)
-            return x + rms_norm(self.ffn(rms_norm(x, self.ffn_norm1, NORM_EPS)), self.ffn_norm2, NORM_EPS)
-        scale_msa, gate_msa, scale_mlp, gate_mlp = linear(self.modulation, t_emb[None])[0].chunk(4)
-        a = self.attention(rms_norm(x, self.attention_norm1, NORM_EPS) * (1.0 + scale_msa), freqs, segments)
-        x = x + gate_msa.tanh() * rms_norm(a, self.attention_norm2, NORM_EPS)
-        f = self.ffn(rms_norm(x, self.ffn_norm1, NORM_EPS) * (1.0 + scale_mlp))
-        return x + gate_mlp.tanh() * rms_norm(f, self.ffn_norm2, NORM_EPS)
+        scale_msa = gate_msa = scale_mlp = gate_mlp = None
+        if self.modulation is not None:
+            scale_msa, gate_msa, scale_mlp, gate_mlp = linear(self.modulation, t_emb[None])[0].chunk(4)
+
+        def scaled(y, scale):
+            return y if scale is None else y * (1.0 + scale)
+
+        def gated(gate, y):
+            return y if gate is None else gate.tanh() * y
+
+        n = x.shape[0]
+        a = self.attention(torch.cat([scaled(rms_norm(x[s], self.attention_norm1, NORM_EPS), scale_msa) for s in slices(n)]), freqs, segments)
+        out = torch.empty_like(x)
+        for s in slices(n):
+            y = x[s] + gated(gate_msa, rms_norm(a[s], self.attention_norm2, NORM_EPS))
+            f = self.ffn(scaled(rms_norm(y, self.ffn_norm1, NORM_EPS), scale_mlp))
+            out[s] = y + gated(gate_mlp, rms_norm(f, self.ffn_norm2, NORM_EPS))
+        return out
 
 
 class MingDiT(nn.Module):

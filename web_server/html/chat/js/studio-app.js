@@ -837,15 +837,17 @@
                 if (/^data:image\//.test(src)) node.lastChild.appendChild(picture(src));
             });
             /* files the code tools made or changed in the chat's sandbox: images shown, others downloads;
-               those the model chose to show (show_files): text and code in a viewer, folders as a .zip */
+               those the model chose to show (show_files): text and code in a viewer, folders as a .zip or .tar.gz */
             if (p.files && p.files.length) {
                 var fl = el('div', 'sandbox-files');
                 p.files.forEach(function (f) {
                     if (f.folder && /^\/apps\/chat\/sandbox-zip\?/.test(f.url || '')) {
-                        var z = el('a', 'chip', '⬇ ' + f.path + (f.path === '(home)' ? '' : '/') + ' as .zip');
-                        z.href = f.url;
-                        z.appendChild(el('small', '', f.count + ' file' + (f.count === 1 ? '' : 's') + ', ' + sizeText(f.size)));
-                        return fl.appendChild(z);
+                        return ['.zip', '.tar.gz'].forEach(function (as) {
+                            var z = el('a', 'chip', '⬇ ' + f.path + (f.path === '(home)' ? '' : '/') + ' as ' + as);
+                            z.href = f.url + (as === '.zip' ? '' : '&as=tar.gz');
+                            z.appendChild(el('small', '', f.count + ' file' + (f.count === 1 ? '' : 's') + ', ' + sizeText(f.size)));
+                            fl.appendChild(z);
+                        });
                     }
                     if (!/^\/apps\/chat\/sandbox-file\?/.test(f.url || '')) return;
                     if (f.shown && (f.kind === 'text' || f.kind === 'html'))
@@ -863,6 +865,15 @@
                     fl.appendChild(a);
                 });
                 if (fl.firstChild) node.lastChild.appendChild(fl);
+                /* a single-file app: how to start it, whatever the model says of it */
+                p.files.forEach(function (f) {
+                    if (!f.run || !f.run.cmd) return;
+                    var how = el('div', 'howto');
+                    how.appendChild(el('div', '', 'To run it on ' + f.run.system + ', in a terminal, in the folder you saved it in:'));
+                    how.appendChild(el('pre', '', f.run.cmd));
+                    if (f.run.note) how.appendChild(el('small', '', f.run.note));
+                    node.lastChild.appendChild(how);
+                });
             }
             /* images Rampart Studio's image tools made, from its Images API */
             (p.gallery || []).forEach(function (g) {

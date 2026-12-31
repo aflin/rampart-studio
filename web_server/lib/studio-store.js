@@ -26,6 +26,7 @@ function open() {
     db.openDb("users", true);       /* each user's MCP choice and servers */
     db.openDb("meta", true);        /* one small record per conversation */
     db.openDb("convs", true);       /* the conversations themselves */
+    db.openDb("memshown", true);    /* what each chat was told is saved in memory (shown()) */
     db.openDb("apptokens", true);   /* tokens for other apps (apps/mcp.js): "h/<sha256>" and "u/<user>/<id>" */
     return db;
 }
@@ -131,8 +132,34 @@ function remove(user, id) {
     if (!validId(id)) return false;
     open().del("convs", key(user, id));
     open().del("meta", key(user, id));
+    open().del("memshown", key(user, id));
     try { require(process.scriptPath + "/lib/studio-memory.js").unindexConversation(user, id); } catch (e) {}
     return true;
+}
+
+/* what a chat was told is saved in memory (lib/studio-memorytools.js shown()): {text, live, calls, at}.  The newest
+   SHOWN_MAX per user are kept: a chat kept in the browser is deleted there, and this would stay */
+var SHOWN_MAX = 100;
+
+function shown(user, id) {
+    return validId(id) ? open().get("memshown", key(user, id)) || null : null;
+}
+
+function saveShown(user, id, rec) {
+    if (!validId(id)) return;
+    var fresh = !shown(user, id);
+    rec.at = Date.now();
+    open().put("memshown", key(user, id), rec);
+    if (!fresh) return;
+    var all = open().get("memshown", encodeURIComponent(user) + "/", "*") || {}, keys = Object.keys(all);
+    if (keys.length > SHOWN_MAX)
+        keys.sort(function (a, b) { return (all[a].at || 0) - (all[b].at || 0); }).slice(0, keys.length - SHOWN_MAX)
+            .forEach(function (k) { open().del("memshown", k); });
+}
+
+/* something was forgotten: no copy of it stays in any chat's */
+function dropShown(user) {
+    Object.keys(open().get("memshown", encodeURIComponent(user) + "/", "*") || {}).forEach(function (k) { open().del("memshown", k); });
 }
 
 /* conversations whose title or text contains q */
@@ -209,4 +236,5 @@ function tokenUser(token) {
 module.exports = { tokens: tokens, addToken: addToken, removeToken: removeToken, tokenUser: tokenUser,
                    settings: settings, saveSettings: saveSettings,
                    userRec: userRec, saveUserRec: saveUserRec, memorySettings: memorySettings, indexes: indexes, learns: learns, list: list,
-                   load: load, save: save, remove: remove, search: search };
+                   load: load, save: save, remove: remove, search: search,
+                   shown: shown, saveShown: saveShown, dropShown: dropShown };

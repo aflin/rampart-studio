@@ -225,9 +225,9 @@ function execute(conn, turn, call, done) {
         return require(lib + "studio-sandboxtools.js").run(turn, name, args,
             function () { return current(conn, turn); }, done);
     if (r.docs)
-        return require(lib + "studio-rampartdocs.js").run(args, done);
+        return require(lib + "studio-rampartdocs.js").run(args, done, { bundles: !!(turn.route.bundle_app && turn.route.bundle_app.sandbox) });
     if (r.memory)
-        return require(lib + "studio-memorytools.js").run(turn.memory, name, args, done);
+        return require(lib + "studio-memorytools.js").run(turn.memory, name, args, done, call.id);
     if (r.web) {
         var res = web.run({ web: true }, call, conn.webCache);
         return done({ content: res.content, summary: res.summary, sources: res.sources,
@@ -291,7 +291,15 @@ function needsApproval(turn, call) {
      <tool_call><function=NAME><parameter=KEY>value</parameter></function></tool_call>
      <tool_call>{"name": NAME, "arguments": {...}}</tool_call>                      */
 var CALL_TEXT = /<tool_call>|<function=/;
-var TAIL = 12;          /* kept back while streaming: a marker split across tokens */
+var MARKERS = ["<tool_call>", "<function="];
+/* how many characters at the end of text could be the start of a marker, split across tokens: kept back until more comes */
+function tail(text) {
+    for (var n = Math.min(text.length, MARKERS[0].length - 1); n > 0; n--) {
+        var end = text.slice(-n);
+        if (MARKERS.some(function (m) { return m.length > n && m.indexOf(end) === 0; })) return n;
+    }
+    return 0;
+}
 
 function textToolCalls(text, round) {
     var calls = [], m, re = /<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/g;
@@ -329,6 +337,7 @@ function send(conn, turn, msg) {
 
 function finish(conn, turn, extra) {
     if (conn.turn !== turn) return;
+    unwatch(turn);
     conn.turn = null;
     var sources = web.cited(turn.sources, turn.text);
     if (sources.length) send(conn, turn, { type: "sources", list: sources });
@@ -341,7 +350,7 @@ function finish(conn, turn, extra) {
 function pump(conn, turn, all) {
     var k = turn.roundText.search(CALL_TEXT);
     var vis = k < 0 ? turn.roundText : turn.roundText.slice(0, k);
-    var upto = (all || k >= 0) ? vis.length : vis.length - TAIL;
+    var upto = (all || k >= 0) ? vis.length : vis.length - tail(vis);
     if (upto > turn.sent) {
         send(conn, turn, { type: "text", r: turn.round, text: vis.slice(turn.sent, upto) });
         turn.sent = upto;
@@ -406,6 +415,18 @@ function runCalls(conn, turn, calls, i, images) {
     send(conn, turn, { type: "approve", id: call.id });
 }
 
+/* what the model is writing for a tool, while it does (a file can take minutes, and nothing else is seen of it) */
+function writing(call) {
+    var f = call["function"] || {}, args = String(f.arguments || ""), m = /"path"\s*:\s*"([^"\\]{1,200})"/.exec(args);
+    var what = { write_file: "writing ", edit_file: "editing " }[f.name];
+    what = what ? what + (m ? m[1].split("/").pop() : "a file") : "preparing " + (f.name || "a tool call").replace(/^mcp__/, "");
+    return what + (args.length >= 200 ? ": " + String(args.length).replace(/\B(?=(\d{3})+$)/g, ",") + " characters" : "");
+}
+
+function unwatch(turn) {
+    if (turn.watch) { clearInterval(turn.watch); turn.watch = null; }
+}
+
 function ask(conn, turn) {
     var llama = conn.llama;
     var useTools = turn.tools.length && turn.round < turn.maxRounds;
@@ -434,6 +455,13 @@ function ask(conn, turn) {
 
     send(conn, turn, { type: "status", text: turn.round ? "processing results" : "processing" });
 
+    unwatch(turn);
+    turn.watch = setInterval(function () {
+        if (!current(conn, turn)) return unwatch(turn);
+        var acc = llama.toolCallsAcc, call = acc && acc[acc.length - 1];
+        if (call) send(conn, turn, { type: "status", text: writing(call) });
+    }, 1000);
+
     llama.query(prompt,
         function (res) {
             if (res.error) { error = res.error; return; }
@@ -453,12 +481,15 @@ function ask(conn, turn) {
             }
         },
         function (res) {
+            unwatch(turn);
             if (!current(conn, turn)) return;
             error = error || res.error;
             if (error) {
                 var text = typeof error == "object" ? (error.message || JSON.stringify(error)) : String(error);
                 if (/context/i.test(text + " " + (error.type || ""))) {
                     if (trimOldestTurn(turn.msgs)) {
+                        if (turn.memory)        /* a save may have been in it */
+                            turn.msgs[0].content = require(lib + "studio-memorytools.js").renew(turn.memory, turn.msgs[0].content);
                         send(conn, turn, { type: "status", text: "context full: dropping the oldest messages" });
                         return ask(conn, turn);
                     }
@@ -515,6 +546,7 @@ function stop(conn) {
     var turn = conn.turn;
     if (!turn) return;
     turn.cancelled = true;
+    unwatch(turn);
     if (turn.pending) { clearTimeout(turn.pending.timer); turn.pending = null; }
     if (conn.llama) conn.llama.cancel = true;
     conn.turn = null;
@@ -526,5 +558,5 @@ function approve(conn, callId, answer) {
 }
 
 module.exports = { start: start, stop: stop, approve: approve,
-                   _test: { toMessages: toMessages, textToolCalls: textToolCalls,
+                   _test: { tail: tail, writing: writing, toMessages: toMessages, textToolCalls: textToolCalls,
                             trimOldestTurn: trimOldestTurn, mcpResult: mcpResult, toolName: toolName } };

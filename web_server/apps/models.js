@@ -20,7 +20,8 @@
                                      the companions checked) and its options on that GPU
      GET  momoerun.json              which installed models MoMoE runs ({file: {runs, why_not, family}})
      GET  momoecatalog.json          MoMoE's own models for this machine (momoe models)
-     POST momoeinstall.json {action: install|update}   install MoMoE into ./momoe, or update it, in the background
+     POST momoeinstall.json {action: install|update|use}   install MoMoE into ./momoe, or update it, in the
+                                     background; use: the one already on this machine
      GET  momoeinstall.txt           the install's or update's log
      POST forgetsettings.json {file} forget a model's saved start settings (the dialog's Reset to defaults)
 
@@ -106,7 +107,8 @@ function state(req) {
                                  pupInstalled: !!stat(captions.pupModel()) },
                      saved: savedSettings(), turns: turns.info(),
                      momoe: { available: momoe.available(), version: momoe.version(), installed: momoe.installed(),
-                              why: momoe.installed() ? momoe.why() : null, install: momoe.installState() } } };
+                              why: momoe.installed() ? momoe.why() : null, shared: momoe.shared(), dir: momoe.dir(),
+                              found: momoe.installed() ? null : momoe.found(), install: momoe.installState() } } };
 }
 
 /* the image engine: {loaded: label or null, loading, unloading} or null when there is none */
@@ -345,9 +347,17 @@ module.exports = {
     "/momoe.json":    admin(momoeInfo),
     "/forgetsettings.json": admin(function (req) { forgetSettings(String(body(req).file || "")); return { json: { ok: true } }; }, true),
     "/momoerun.json": admin(momoeRuns),
-    "/momoecatalog.json": admin(function () { return { json: momoe.available() ? momoe.catalog() : { available: false } }; }),
+    "/momoecatalog.json": admin(function () { return { json: momoe.available() ? store.momoeCatalog() : { available: false } }; }),
     "/momoeinstall.json": admin(function (req) {
-        var r = momoe.install(String(body(req).action || ""), llama.launch);
+        var act = String(body(req).action || "");
+        if (act === "use") {                    /* the one already on this machine (momoe.found()), as setup.sh offers */
+            var have = momoe.found();
+            if (!have) return fail("no MoMoE that Rampart Studio can use was found");
+            llama.confSet("MOMOE_DIR", have.dir, "the MoMoE Rampart Studio uses (empty: ./momoe)");
+            llama.confSet("MOMOE_SHARED", "yes", "MOMOE_DIR is not Studio's own: Studio does not update it");
+            return { json: { ok: true } };
+        }
+        var r = momoe.install(act, llama.launch);
         return r.error ? fail(r.error) : { json: r };
     }, true),
     "/momoeinstall.txt": admin(function () { return { txt: momoe.installLog(300) }; }),

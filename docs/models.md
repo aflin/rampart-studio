@@ -58,7 +58,9 @@ image model can take turns (the Models page, **GPU sharing**; studio.conf `GPU_T
 ## MoMoE: large mixture-of-experts models on one card
 
 Rampart Studio can also run chat models on [MoMoE](https://github.com/aflin/momoe) (0.1.5 or newer), installed
-into `./momoe` with its own installer (`studio.conf MOMOE_DIR` for another folder). It is optional: `setup.sh`
+into `./momoe` with its own installer (`studio.conf MOMOE_DIR` for another folder). One that is already on the machine (the `momoe` command's, or
+in `~/momoe`; 0.1.5 or newer) can be used instead: `setup.sh` and the Models page offer it. A copy of Studio's own is preferred: Studio then
+updates it with itself, and neither changes the other. One that is shared you update yourself (`MOMOE_SHARED=yes` marks it). It is optional: `setup.sh`
 asks in a terminal while it is not installed (recommended on Linux or Windows with an NVIDIA card of 32 GB or
 less), `--momoe` / `--no-momoe` answer without asking, and the Models page has **Install MoMoE** (then **Update
 MoMoE**, which runs MoMoE's `update.sh`), in the background with its log; `./upgrade.sh` updates it too. MoMoE
@@ -79,7 +81,7 @@ with NVIDIA.
   few) in its own folder. Removing a model in Studio removes what MoMoE prepared for it.
 - A **MoMoE models** tab lists the models MoMoE knows and has measured, for this machine, with what fits and
   what it recommends; Studio downloads their exact files (pinned revision, SHA-256) into the store like any
-  other model.
+  other model. When a newer MoMoE replaces a file you have, such as a draft layer, the tab offers to update it.
 - One model at a time, on the same `127.0.0.1:LLM_PORT`: the chat, `studio.sh start`/`stop` and the memory bars
   work the same with either engine. MoMoE's settings are kept in `web_server/data/momoe/config`, apart from any
   other MoMoE on the machine; pup stays on llama-server.

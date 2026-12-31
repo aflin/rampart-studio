@@ -25,7 +25,7 @@ has an option that answers it (`./setup.sh --help` lists them all):
 | Whether to install MoMoE | `--momoe`, `--no-momoe` |
 | The code sandbox (Linux) | `--sandbox yes\|no\|remove` |
 
-It looks for Rampart 0.8.1 or newer: the one it chose before (`RAMPART=` in `studio.conf`), `./rampart/`, the `PATH`,
+It looks for Rampart 0.8.2 or newer: the one it chose before (`RAMPART=` in `studio.conf`), `./rampart/`, the `PATH`,
 `~/.rampart/` and `/usr/local/rampart/`, in that order (or set `RAMPART=/path/to/bin/rampart`), and installs missing modules
 into it; if you cannot write to it, it prints the `sudo` command. With none, it installs one into `./rampart/`, without
 changing your `PATH` or shell files. `./setup.sh --own-rampart` does that even when another is found.
@@ -43,6 +43,7 @@ https, GPUs, prompt enhancer, GPU sharing. Many are also changed from the web pa
 | Memory | `web_server/data/memory/` |
 | The chat model's settings and log | `web_server/data/llm/` |
 | Code sandboxes | `web_server/data/sandbox/` |
+| Rampart for other systems, for single-file apps (may be deleted) | `web_server/data/rampart-builds/` |
 | Logs | `web_server/logs/`, `engine/engine.log` |
 | Chat models | `~/.rampart/models/gen/`, shared with other rampart programs |
 

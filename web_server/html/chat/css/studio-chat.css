@@ -234,3 +234,6 @@ dialog#settings { width: min(720px, 94vw); max-height: 86vh; padding: 0; border:
 .token-made { border: 1px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 8px; font-size: 13px; }
 .token-made p { margin: 4px 0; }
 pre.token { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--panel); padding: 6px 8px; border-radius: 6px; margin: 4px 0; }
+.howto { font-size: 13px; margin: 8px 0; }
+.howto pre { margin: 4px 0; user-select: all; }
+.howto small { color: var(--muted); }

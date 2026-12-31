@@ -1,7 +1,7 @@
 # Images
 
 The **Images** page makes images from a prompt, in one of seven shapes: four small previews at a time, to pick from, or
-one at full size (1, 2 or 4 MP). **Enhance prompt** has a prompt expanded into a detailed caption first (below), and
+one at full size (1, 2 or 4 MP; an administrator can allow 6 and 8 in the page's Settings). **Enhance prompt** has a prompt expanded into a detailed caption first (below), and
 **Variety** makes the four previews differ more. Open an image to upscale it, edit it, download it, or talk about it
 (**Ask in Chat** opens a chat with it attached).
 

@@ -46,7 +46,8 @@ from PIL.PngImagePlugin import PngInfo
 DOWNSAMPLING_RATIO = 16
 IMAGE_ROPE_SCALE = 0.5
 MIN_SIDE, MAX_SIDE = 64, 4096
-MAX_IMAGE_PIXELS = 4 * 1024 * 1024
+MAX_IMAGE_PIXELS = 8 * 1024 * 1024  # both models hold together to here; at 16 MP Ming-Image's right side dissolves
+REFERENCE_MAX_PIXELS = 4 * 1024 * 1024
 MAX_REFERENCES = 10
 MULTI_REFERENCE_MAX_PIXELS = 1024 * 1024
 KEEP_FINISHED = 3600  # seconds a finished request stays queryable
@@ -56,6 +57,20 @@ TRACE = os.environ.get("RIS_ENGINE_TRACE") == "1"  # log the time of every pass,
 
 # marks every generated image as AI-generated: PNG text naming the model, and the IPTC digital
 # source type in XMP (what Google, Meta and Adobe read to label AI images)
+def working_gb(model, max_mp):
+    """GPU memory (GB) a model needs beside its weights for images up to max_mp megapixels: Klein's decoding in strips takes
+    0.6 GB per MP; Ming-Image's steps with a reference took 2.0, 2.8 and 3.5 GB at 4, 6 and 8 MP."""
+    return max(2.5, 0.65 * max_mp if model == "klein" else 1.0 + 0.42 * max_mp)
+
+
+def fits(model, free, mp):
+    """Will images of mp megapixels do with free GB of a card's own memory, most of the model streaming if need be: "ok" or "no"
+    (they will probably run out of it).  Measured on an RTX 3060, in GB free: Klein made 4 and 8 MP with 4.2 and 6.5, not with 3.5
+    and 5.6; Ming-Image with 4.3 and 5.7, not with 3.5 and 4.9.  Below 4 MP: not measured, taken as 4."""
+    mp = max(mp, 4)
+    return "ok" if free >= (1.8 + 0.57 * mp if model == "klein" else 2.8 + 0.35 * mp) else "no"
+
+
 def ai_png_info(source):
     info = PngInfo()
     info.add_text("Software", "Rampart Studio")
@@ -169,7 +184,7 @@ def reference_image(request, path):
             return resize_reference(image, float(request.ref_mp) * 1024 * 1024)
         if len(request.refs) > 1:
             return fit_reference(image, MULTI_REFERENCE_MAX_PIXELS)
-        return fit_reference(image, MAX_IMAGE_PIXELS)
+        return fit_reference(image, REFERENCE_MAX_PIXELS)
 
 
 def start_tokens(job, encode):
@@ -229,7 +244,7 @@ class Request:
             if width % DOWNSAMPLING_RATIO or height % DOWNSAMPLING_RATIO:
                 raise ValueError(f"width and height must be multiples of {DOWNSAMPLING_RATIO}")
             if min(width, height) < MIN_SIDE or max(width, height) > MAX_SIDE or width * height > MAX_IMAGE_PIXELS:
-                raise ValueError(f"size must be {MIN_SIDE}-{MAX_SIDE} px a side and at most 4 MP")
+                raise ValueError(f"size must be {MIN_SIDE}-{MAX_SIDE} px a side and at most {MAX_IMAGE_PIXELS >> 20} MP")
         self.full_steps = int(spec.get("steps", 16))
         self.alpha = float(spec.get("alpha", 16.0))
         if not 1 <= self.full_steps <= 100:
@@ -328,6 +343,7 @@ class EngineBase:
         self.out_dir, self.log = out_dir, log
         self.ref_dirs = [os.path.realpath(d) for d in (out_dir, *ref_dirs)]
         self.max_active, self.pass_tokens = max_active, pass_tokens
+        self.card_free = None
         os.makedirs(out_dir, exist_ok=True)
         # image numbers are never reused (clients may cache an image by its name): the last one
         # handed out is kept in a file, since the highest file left can be lower after deletions
@@ -395,9 +411,22 @@ class EngineBase:
         except OSError:
             pass
 
+    def _measure(self):
+        """The memory free on a card of its own before a model loads, in GB; None where the GPU shares the system's."""
+        self.card_free = None
+        try:
+            if torch.cuda.is_available() and not self.loaded:
+                from .stream import gpu_free, physical_ram
+                free, total = gpu_free("cuda")
+                if not (torch.cuda.get_device_properties("cuda").is_integrated or total > 0.8 * physical_ram()):
+                    self.card_free = round(free / 2**30, 1)
+        except Exception:
+            self.log(traceback.format_exc())
+
     def load(self, name):
         """Load a model now (at startup, so a failure stops the engine before it listens)."""
         t0 = time.time()
+        self._measure()
         self.loaded[name] = self.models[name].load()
         self.current = name
         self._loaded_in(name, time.time() - t0)
@@ -454,6 +483,8 @@ class EngineBase:
                     self.log(f"unloading {self.models[other].label}")
                     self._unload(other)
             self.log(f"loading {info.label}")
+            if not self.loaded:
+                self._measure()
             model = info.load()
             self._loaded_in(name, time.time() - self.loading_since)
             with self.cond:
@@ -563,6 +594,10 @@ class EngineBase:
                     "models": [{"name": m.name, "label": m.label, "can_edit": m.can_edit,
                                 "loaded": m.name in self.loaded} for m in self.models.values()],
                     "current": self.current, "wanted": self.wanted, "loading": self.loading,
+                    # what the card had free for a model, and which sizes (MP) that is enough for
+                    "card_free": self.card_free,
+                    "fits": {n: {str(mp): fits(n, self.card_free, mp) for mp in (1, 2, 4, 6, 8)} for n in self.models
+                             if n in ("klein", "ming")} if self.card_free else None,
                     "keep_loaded": self.keep_loaded, "unloading": self.unload_wanted,
                     "loading_for": round(time.time() - self.loading_since, 1) if self.loading_since else None,
                     "load_seconds": dict(self.load_seconds)}
@@ -578,9 +613,9 @@ class EngineBase:
             os.replace(temp, self.number_file)
             return f"img_{self.last_number:05d}_.png"
 
-    def import_upload(self, name):
+    def import_upload(self, name, max_mp=4):
         """Turn an uploaded file in the output directory (upload_<uuid>, written by Rampart Studio)
-        into a gallery image: EXIF rotation applied, RGB, at most 4 MP, saved as the next
+        into a gallery image: EXIF rotation applied, RGB, at most max_mp megapixels, saved as the next
         img_NNNNN_.png.  The upload is removed either way.  -> {file, width, height}"""
         if not re.fullmatch(r"upload_[0-9a-f-]{36}", name):
             raise ValueError("bad upload name")
@@ -588,7 +623,7 @@ class EngineBase:
         try:
             try:
                 with Image.open(path) as image:
-                    image = fit_reference(image, MAX_IMAGE_PIXELS)
+                    image = fit_reference(image, min(float(max_mp) * 1024 * 1024, MAX_IMAGE_PIXELS))
             except (OSError, Image.DecompressionBombError):
                 raise ValueError("That file could not be read as an image.") from None
             if min(image.size) < MIN_SIDE:

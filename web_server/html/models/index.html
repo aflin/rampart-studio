@@ -485,7 +485,7 @@ dialog .field select, dialog .field input { width: 100%; }
        only when what they show changes: redrawn on every refresh, a click whose press and release fell
        on either side of a redraw did nothing at all (the button under the pointer had been replaced) */
     var acts = $("engineActs"), ins = mo.install, kindOk = kind === "discrete" || kind === "unified";
-    var actsKey = JSON.stringify([mo.installed, mo.version, kindOk, ins ? [ins.running, ins.action, ins.ok, ins.error, !!ins.finished,
+    var actsKey = JSON.stringify([mo.installed, mo.version, mo.shared, mo.found, kindOk, ins ? [ins.running, ins.action, ins.ok, ins.error, !!ins.finished,
                                   ins.finished && Date.now() - ins.finished < 3600000] : null, installLog.open, installStarting]);
     p.textContent = t;
     var showInstallLog = function () {          /* the log follows each refresh while it is open */
@@ -518,6 +518,16 @@ dialog .field select, dialog .field input { width: 100%; }
         if (!confirm("Download and install MoMoE (about 0.8 GB) into Rampart Studio's folder?")) return;
         startInstall(ev.target, "install");
       }));
+      if (mo.found) {
+        acts.appendChild(button("Use the one here (" + mo.found.version + ")", "", function () {
+          if (!confirm("Use the MoMoE in " + mo.found.dir + "?\n\nA copy of its own (Install MoMoE) is preferred: Rampart Studio then updates it, " +
+                       "and neither changes the other. The one here you update yourself, and Studio adds its models' settings to it.")) return;
+          post("momoeinstall.json", { action: "use" }).then(refresh, fail);
+        }));
+        acts.appendChild(el("span", "muted", "MoMoE " + mo.found.version + " is already in " + mo.found.dir));
+      }
+    } else if (mo.installed && mo.shared) {
+      acts.appendChild(el("span", "muted", "MoMoE " + (mo.version || "") + " in " + mo.dir + ", not Studio's own copy: update it there (its ./update.sh)"));
     } else if (mo.installed) {
       acts.appendChild(button(installStarting ? "Starting the update…" : "Update MoMoE", "", function (ev) {
         startInstall(ev.target, "update");
@@ -1660,9 +1670,21 @@ dialog .field select, dialog .field input { width: 100%; }
     if (key === moListKey) return;
     moListKey = key;
     showMoCatalog();
+    /* a file replaced by a newer version: the list says which are left */
+    if (moCat.families && moCat.families.some(function (f) { return (f.sizes || []).some(moOld); }) && !/(running|queued)/.test(key))
+      get("momoecatalog.json").then(function (c) { moCat = c; showMoCatalog(); }, function () {});
+  }
+
+  /* the download's size: MoMoE's figure is the model's own files, without what comes with them (DeepSeek: a table of 111 GB
+     and a drafter of 8) */
+  function moGb(z) {
+    var t = (z.files || []).reduce(function (n, x) { return n + (x.role !== "model" && !x.skipped && x.bytes || 0); }, 0) / 1e9;
+    return z.download_gb && t ? (t > 10 ? Math.round(z.download_gb + t) : Math.round(10 * (z.download_gb + t)) / 10) : z.download_gb;
   }
 
   /* is this size's model file in the store already (by its file name)? */
+  /* the first of its files that is here in an earlier version MoMoE has replaced (Qwen4's draft layer) */
+  function moOld(z) { return (z.files || []).filter(function (x) { return x.outdated; })[0] || null; }
   function moInstalled(z) {
     var mf = (z.files || []).filter(function (f) { return f.role === "model"; })[0];
     if (!mf) return null;
@@ -1696,7 +1718,7 @@ dialog .field select, dialog .field input { width: 100%; }
         n.appendChild(el("div", "", z.label || z.id));
         if (z.about) n.appendChild(el("div", "muted", z.about));
         tr.appendChild(n);
-        tr.appendChild(el("td", "num", z.download_gb ? z.download_gb + " GB" : ""));
+        tr.appendChild(el("td", "num", moGb(z) ? moGb(z) + " GB" : ""));
         tr.appendChild(el("td", "num hide-narrow", z.ram_gb ? z.ram_gb + " GB RAM" : ""));
         var fitTd = el("td", "hide-narrow");
         if (z.recommended) fitTd.appendChild(el("span", "badge ok", "recommended"));
@@ -1712,6 +1734,16 @@ dialog .field select, dialog .field input { width: 100%; }
         if (have) {
           act.appendChild(el("span", "badge ok", "downloaded"));
           act.appendChild(document.createTextNode(" "));
+          var old = moOld(z);
+          if (busy) act.appendChild(el("span", "badge warn", "updating" + (job.total ? " " + Math.floor(100 * (job.got || 0) / job.total) + "%" : "…")));
+          else if (old) {
+            var up = button("Update its " + (old.role === "draft" ? "draft layer" : "files") + " (" + (old.bytes / 1e9).toFixed(1) + " GB)", "", function () {
+              post("download.json", { momoe: { family: f.id, size: z.id } }).then(refresh, fail);
+            });
+            up.title = "A newer version, which MoMoE drafts further ahead with. The model itself is kept. Used from its next start.";
+            act.appendChild(up);
+          }
+          act.appendChild(document.createTextNode(" "));
           act.appendChild(button("Start", "primary", function () { openStart(have); $("sEngine").value = "momoe"; applyEngine(); }));
         } else if (busy || moStarting[f.id + ":" + z.id]) {
           act.appendChild(el("span", "badge warn", !busy ? "starting download…" :
@@ -1721,7 +1753,7 @@ dialog .field select, dialog .field input { width: 100%; }
         } else {
           if (job && job.state === "error") { act.appendChild(el("span", "badge bad", "download failed")); act.title = job.error || ""; act.appendChild(document.createTextNode(" ")); }
           act.appendChild(button(job && job.state === "error" ? "Retry" : "Download", "primary", function () {
-            if (!confirm("Download " + f.title + " " + (z.label || z.id) + " (" + (z.download_gb || "?") + " GB) into rampart's model store?")) return;
+            if (!confirm("Download " + f.title + " " + (z.label || z.id) + " (" + (moGb(z) || "?") + " GB) into rampart's model store?")) return;
             var key = f.id + ":" + z.id;
             moStarting[key] = true;
             showMoCatalog();

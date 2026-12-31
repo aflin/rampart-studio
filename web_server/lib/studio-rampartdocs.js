@@ -78,7 +78,21 @@ function headings(file, ls) {
 }
 
 /* run one call: done({content, summary, status}) */
-function run(args, done) {
+/* the documentation of single-file bundles tells how to make one by hand, which a model then does, though the chat has a
+   tool for it (bundle_app): said first when any of those lines are read (from .. to) */
+var BUNDLES = "Single-File Bundles";
+function bundleNote(file, ls, from, to) {
+    var hs = headings(file, ls), at = -1, end = ls.length, k;
+    for (k = 0; k < hs.length && at < 0; k++) if (hs[k].title === BUNDLES) at = k;
+    if (at < 0) return "";
+    for (k = at + 1; k < hs.length; k++) if (hs[k].level <= hs[at].level) { end = hs[k].line - 1; break; }
+    return to < hs[at].line || from > end ? "" : "[In this chat, make a single-file bundle with the bundle_app tool: it has Rampart for every " +
+        "system it offers and needs no internet access. What follows is how bundles work, not steps to do by hand.]\n\n";
+}
+
+/* tools: {bundles: the chat has bundle_app} */
+function run(args, done, tools) {
+    function note(from, to) { return tools && tools.bundles ? bundleNote(file, ls, from, to) : ""; }
     function ok(text) { done({ content: text, summary: text.slice(0, 3000), status: "ok" }); }
     function fail(msg) { done({ content: "Error: " + msg, summary: "Error: " + msg, status: "error" }); }
     if (!available()) return fail("Rampart's documentation is not installed on this server");
@@ -118,7 +132,7 @@ function run(args, done) {
         var h = hs[at], end = ls.length;
         for (k = at + 1; k < hs.length; k++) if (hs[k].level <= h.level) { end = hs[k].line - 1; break; }
         var stop = Math.min(end, h.line - 1 + LINES_MAX);
-        return ok(file + ", section " + h.title + " (lines " + h.line + "-" + end + "):\n" +
+        return ok(note(h.line, stop) + file + ", section " + h.title + " (lines " + h.line + "-" + end + "):\n" +
                   numbered(ls.slice(h.line - 1, stop), h.line) +
                   (stop < end ? "\n(the section goes on to line " + end + "; read on with from " + (stop + 1) + ")" : ""));
     }
@@ -127,7 +141,7 @@ function run(args, done) {
         var from = Math.max(1, parseInt(args.from, 10) || 1);
         var to = Math.min(ls.length, parseInt(args.to, 10) || from + LINES_MAX - 1, from + LINES_MAX - 1);
         if (from > ls.length) return fail(file + " has " + ls.length + " lines");
-        return ok(file + " lines " + from + "-" + to + " of " + ls.length + ":\n" + numbered(ls.slice(from - 1, to), from));
+        return ok(note(from, to) + file + " lines " + from + "-" + to + " of " + ls.length + ":\n" + numbered(ls.slice(from - 1, to), from));
     }
 
     /* the file alone: its sections, or all of it when short */

@@ -254,7 +254,7 @@ function chat(req, cmd) {
         mem = mt.forTurn(req.userAuth.username, chatId, {
             recall: rec.memory.searchConvs && settings.storage === "server", autoSave: rec.memory.autoSave,
             context: m.info.maxTokens });
-        try { system += "\n\n" + mt.prompt(mem); } catch (e) { mem = null; }
+        try { system += "\n\n" + mt.prompt(mem, cmd.messages); } catch (e) { mem = null; }
     }
     /* a chat the memory job reads once it is idle: busy from now (it is saved again when the answer is done) */
     if (chatId && store.learns(req.userAuth.username, { id: chatId, incognito: !!o.incognito, memory: o.memory })) {

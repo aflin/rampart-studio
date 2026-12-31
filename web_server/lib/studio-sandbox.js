@@ -52,6 +52,8 @@ var store = require(lib + "studio-store.js");
 
 var BASE = serverConf.dataRoot + "/sandbox";
 var PATH_INSIDE = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+var BUILDS = serverConf.dataRoot + "/rampart-builds";      /* Rampart for other systems (studio-rampart-builds.js) */
+var BUILDS_INSIDE = "/usr/local/rampart-builds";
 var RAMPART_INSIDE = "/usr/local/rampart";     /* where the sandbox sees rampart, wherever it is installed */
 var OUTPUT_MAX = 1024 * 1024;        /* bytes of output kept from one run */
 var WALK_MAX = 20000;                /* files looked at when measuring a home */
@@ -186,7 +188,7 @@ function macProfile(nExtra, extraRw, nPorts, net) {
         '                 (subpath "/private/var/db") (subpath "/private/var/root") (subpath "/private/var/log")',
         '                 (subpath "/Library/Keychains") (subpath "/Library/Logs"))',
         '(allow file-read-metadata)',
-        '(allow file-read* (subpath "/private/var/db/timezone") (subpath (param "RAMPART")) (subpath (param "RUNDIR"))',
+        '(allow file-read* (subpath "/private/var/db/timezone") (subpath (param "RAMPART")) (subpath (param "BUILDS")) (subpath (param "RUNDIR"))',
         '                  (subpath (param "HOME")) (subpath (param "TMP")))'];
     for (var i = 1; i <= nExtra; i++) sb.push('(allow file-read* (subpath (param "EXTRA_' + i + '")))');
     sb.push('(allow file-write* (subpath (param "HOME")) (subpath (param "TMP"))',
@@ -291,6 +293,40 @@ function within(path, dir) {
     return path === dir || path.indexOf(dir + "/") === 0;
 }
 
+/* the web browsers installed here that can run in a sandbox: [{name, dir: its folder when that is under /opt (Chrome's
+   and Firefox's own packages), which the sandbox is then shown, else null}].  Not Ubuntu's Chromium or Firefox, which
+   are snaps: those only run through snapd. */
+var browserCache = null;
+function browsers() {
+    if (browserCache) return browserCache;
+    browserCache = [];
+    if (PLATFORM === "macos") return browserCache;
+    ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "firefox", "firefox-esr", "firefox-nightly"].forEach(function (n) {
+        var real, s, dir = null;
+        try { real = realPath("/usr/bin/" + n); s = stat(real); } catch (e) { return; }
+        if (!s || !s.isFile || (s.size < 65536 && /\/snap\b/.test(readFile(real, true)))) return;
+        if (!within(real, "/usr")) {
+            dir = real.replace(/\/[^\/]*$/, "");
+            if (!/^\/opt\/[^\/]+/.test(dir) || protectedPaths().some(function (d) { return within(dir, d) || within(d, dir); })) return;
+        }
+        browserCache.push({ name: n, dir: dir });
+    });
+    return browserCache;
+}
+
+/* the memory a process and everything it started hold (kB): their own and shared memory, not mapped files, from /proc */
+function treeMemory(pid) {
+    var kids = {}, all = [String(pid)], kb = 0;
+    shell("ps -eo pid=,ppid=").stdout.split("\n").forEach(function (l) {
+        var m = /^\s*(\d+)\s+(\d+)/.exec(l);
+        if (m) (kids[m[2]] = kids[m[2]] || []).push(m[1]);
+    });
+    for (var i = 0; i < all.length; i++) (kids[all[i]] || []).forEach(function (k) { all.push(k); });
+    shell("cat " + all.map(function (p) { return "/proc/" + p + "/status"; }).join(" ") + " 2>/dev/null").stdout
+        .replace(/^Rss(?:Anon|Shmem):\s*(\d+)/gm, function (x, n) { kb += +n; });
+    return kb;
+}
+
 /* SANDBOX_PATHS from studio.conf: [{path, rw}], refusing missing ones and any that would show
    Studio's own files; problems in `notes' */
 function extraPaths(notes) {
@@ -387,6 +423,7 @@ function session(conn, user, conv) {
     stopElsewhere(dir);
     mkdir(home);
     mkdir(runDir);
+    mkdir(BUILDS);
 
     var name = insideName(user.username);
     writeFile(runDir + "/sv.py", readFile(lib + "studio-sandbox-supervisor.py", true));
@@ -397,7 +434,7 @@ function session(conn, user, conv) {
         shell("rm -rf " + quote(tmp));
         mkdir(tmp);
         var extras = extraPaths(notes), params = { HOME: realPath(home), TMP: realPath(tmp), RUNDIR: realPath(runDir),
-                                                   RAMPART: realPath(process.installPath) }, rw = [];
+                                                   RAMPART: realPath(process.installPath), BUILDS: realPath(BUILDS) }, rw = [];
         extras.forEach(function (x, i) { params["EXTRA_" + (i + 1)] = x.path; if (x.rw) rw.push(i + 1); });
         writeFile(runDir + "/profile.sb", macProfile(extras.length, rw, MAC_PORTS, s.net === "ask"));
         token = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
@@ -435,7 +472,7 @@ function session(conn, user, conv) {
         if (stat("/usr/lib64")) a.push("--symlink", "usr/lib64", "/lib64");
         if (stat("/usr/lib32")) a.push("--symlink", "usr/lib32", "/lib32");
         a.push("--dir", "/etc");
-        ["/etc/ld.so.cache", "/etc/alternatives", "/etc/localtime", "/etc/mime.types", "/etc/protocols", "/etc/services"]
+        ["/etc/ld.so.cache", "/etc/alternatives", "/etc/fonts", "/etc/localtime", "/etc/mime.types", "/etc/protocols", "/etc/services"]
             .forEach(function (p) { if (stat(p)) a.push("--ro-bind", p, p); });
         /* the system's CA certificates (public): for HTTPS through the internet proxy */
         ["/etc/ssl", "/etc/ca-certificates", "/etc/pki", "/etc/crypto-policies"]
@@ -445,7 +482,7 @@ function session(conn, user, conv) {
         /* the rampart this server runs on (system-wide, ~/.rampart or Rampart Studio's own rampart/): its
            own folder only, always at /usr/local/rampart, so its real location is not shown (rampart and
            python3r find their modules relative to themselves); and the usual links in /usr/local/bin */
-        a.push("--ro-bind", rampartHome, RAMPART_INSIDE);
+        a.push("--ro-bind", rampartHome, RAMPART_INSIDE, "--ro-bind", BUILDS, BUILDS_INSIDE);
         ["rampart", "python3r", "pip3r", "tsql", "rex"].forEach(function (b) {
             if (stat(rampartHome + "/bin/" + b)) a.push("--symlink", RAMPART_INSIDE + "/bin/" + b, "/usr/local/bin/" + b);
         });
@@ -453,6 +490,9 @@ function session(conn, user, conv) {
                "--size", String(Math.min(512, s.memory / 2) * 1048576), "--tmpfs", "/tmp",
                "--ro-bind", runDir, "/run/sandbox",
                "--bind", home, "/home/" + name);
+        browsers().forEach(function (b, i, l) {
+            if (b.dir && !l.slice(0, i).some(function (x) { return x.dir === b.dir; })) a.push("--ro-bind", b.dir, b.dir);
+        });
         /* studio.conf's SANDBOX_PATHS, last, so they show even under /tmp or /home */
         extraPaths(notes).forEach(function (x) { a.push(x.rw ? "--bind" : "--ro-bind", x.path, x.path); });
         a.push("--chdir", "/home/" + name,
@@ -490,7 +530,9 @@ function session(conn, user, conv) {
                     "-p", "MemoryMax=" + s.memory + "M", "-p", "MemorySwapMax=0", "-p", "TasksMax=512",
                     "-p", "CPUQuota=400%", "--"].concat(plim, ["--"], a);
         } else {
-            plim.push("--as=" + s.memory * 1048576);
+            /* each program: the memory it may write to, not what it reserves (--as): browsers and Node reserve many GB
+               and use little.  The whole sandbox is watched as well (treeMemory(), below) */
+            plim.push("--data=" + s.memory * 1048576);
             argv = plim.concat(["--"], a);
             env = { PATH: "/usr/bin:/bin" };
         }
@@ -528,6 +570,8 @@ function session(conn, user, conv) {
             return kill(sess, "it went over the sandbox's disk limit of " + s.disk + " MB and was stopped");
         }
         sess.diskAtCheck = Math.min(used, limit);
+        if (!sess.macTmp && !sess.unit && treeMemory(p.pid) > s.memory * 1024)      /* Linux without cgroups */
+            return kill(sess, "the sandbox used more than its memory limit of " + s.memory + " MB and was stopped");
         if (sess.macTmp) {                      /* macOS: memory, summed over the session's processes */
             var kb = 0;
             macTagged(sess.macTmp).forEach(function (x) { kb += x.rss; });
@@ -829,9 +873,9 @@ function entry(username, conv, rel) {
     return out;
 }
 
-/* a folder (rel "" for the whole home) as a .zip, or .tar.gz without zip: {data: Buffer, name, type} or
+/* a folder (rel "" for the whole home) as a .zip, or as a .tar.gz (tgz, or without zip): {data: Buffer, name, type} or
    {error}.  Links are stored as links (zip -y; tar's default), never followed out of the home. */
-function archive(username, conv, rel) {
+function archive(username, conv, rel, tgz) {
     var e = entry(username, conv, rel);
     if (!e || !e.folder) return { error: "no such folder" };
     if (e.size > ZIP_MAX) return { error: "the folder is over " + (ZIP_MAX >> 20) + " MB" };
@@ -841,7 +885,7 @@ function archive(username, conv, rel) {
     var opt = { cd: cd, timeout: 120000 }, tmp = BASE + "/.archive-" + Date.now().toString(36) +
               Math.random().toString(36).slice(2), r, out = null;
     try {
-        if (which("zip")) {
+        if (!tgz && which("zip")) {
             r = exec("zip", opt, "-r", "-y", "-q", tmp + ".zip", name);
             if (r.exitStatus === 0) out = { data: readFile(tmp + ".zip"), name: base + ".zip", type: "application/zip" };
         }
@@ -926,5 +970,7 @@ module.exports = { settings: settings, mayUse: mayUse, probe: probe, run: run, f
                    startProcess: startProcess, processOutput: processOutput, stopProcess: stopProcess,
                    extendProcess: extendProcess, processes: processes, closeAll: closeAll, upload: upload,
                    fileUrl: fileUrl, zipUrl: zipUrl, entry: entry, archive: archive, list: list, remove: remove, cleanup: cleanup, insideName: insideName,
+                   rampartInside: function () { return PLATFORM === "macos" ? realPath(process.installPath) : RAMPART_INSIDE; },
+                   browsers: browsers, builds: function () { mkdir(BUILDS); return { dir: BUILDS, inside: PLATFORM === "macos" ? realPath(BUILDS) : BUILDS_INSIDE }; },
                    homeInside: homeInside, macLockSocket: macLockSocket,
                    netAllowed: netAllowed, netAllow: netAllow, netSync: netSync, platform: function () { return PLATFORM; } };

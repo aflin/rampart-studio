@@ -13,7 +13,7 @@
 cd "$(dirname "$0")" || exit 1
 ROOT=$PWD
 
-RAMPART= WEB_PORT=8088 HOST= BIND_ALL= ENGINE_PORT=8189 ENGINE_GPU= ENHANCER_GPU= ENHANCER_SEQS=8 ENHANCER_GPU_LAYERS=all MODELS=klein KEEP_MODELS_LOADED=0 ENGINE_ARGS=
+RAMPART= WEB_PORT=8088 HOST= BIND_ALL= ENGINE_PORT=8189 ENGINE_GPU= ENHANCER_GPU= ENHANCER_SEQS=8 ENHANCER_GPU_LAYERS=all MODELS=klein KEEP_MODELS_LOADED=0 IMAGE_MAX_MP=4 ENGINE_ARGS=
 HTTPS= DOMAIN= SSL_KEY= SSL_CERT= CHAT_URL= CHAT_KEY= SANDBOX_PATHS= LLM_PORT=8190 PUP_PORT= PROMPT_ENHANCER=pup
 [ -f studio.conf ] && . ./studio.conf
 # who writes the Images page's enhanced captions: pup (FLUX's own, loaded at start), chat (Studio's
@@ -215,7 +215,7 @@ start() {
         # shellcheck disable=SC2086  # ENGINE_ARGS is a list of options
         # all or nothing: a page that is up but cannot make images looks like a working Studio
         if ! engine start --port "$ENGINE_PORT" --out "$ROOT/web_server/data/ris/images" \
-                --models "$MODELS" $([ "$KEEP_MODELS_LOADED" = 1 ] && echo --keep-loaded) $ENGINE_ARGS; then
+                --models "$MODELS" --max-mp "${IMAGE_MAX_MP:-4}" $([ "$KEEP_MODELS_LOADED" = 1 ] && echo --keep-loaded) $ENGINE_ARGS; then
             web stop >/dev/null 2>&1 || true
             echo "Stopped the web server as well: Rampart Studio is not running."
             echo "Fix the problem above, then run ./studio.sh start again."
@@ -298,6 +298,6 @@ case $1 in
                engine stop >/dev/null 2>&1 || true
                # shellcheck disable=SC2086  # ENGINE_ARGS is a list of options
                engine start --port "$ENGINE_PORT" --out "$ROOT/web_server/data/ris/images" \
-                   --models "$MODELS" $([ "$KEEP_MODELS_LOADED" = 1 ] && echo --keep-loaded) $ENGINE_ARGS ;;
+                   --models "$MODELS" --max-mp "${IMAGE_MAX_MP:-4}" $([ "$KEEP_MODELS_LOADED" = 1 ] && echo --keep-loaded) $ENGINE_ARGS ;;
     *)         echo "usage: $0 {start|stop|restart|status|adduser NAME [--admin]|users|setlevel NAME admin|user|certsetup|engine-restart}"; exit 1 ;;
 esac
