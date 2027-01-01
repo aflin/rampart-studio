@@ -88,6 +88,7 @@ try {
     job.started = Date.now();
     save();
     var src = job.source, o = { category: "gen", progress: progress };
+    if (job.dir) o.dest = job.dir;              /* Studio's own folder for models (an existing one: files keep their names) */
     var files = {};
     job.step = "model";
     if (job.files) {
@@ -104,7 +105,7 @@ try {
         });
         job.quant = quantOf(files.model);
     } else if (/^https?:\/\//i.test(src)) {
-        files.model = models.url(src, o);
+        files.model = models.url(src, job.dir ? Object.assign({}, o, { dest: job.dir + "/" + src.replace(/[?#].*$/, "").split("/").pop() }) : o);
     } else {
         var mo = Object.assign({}, o, { format: "gguf" });
         if (job.quant) mo.quant = job.quant;

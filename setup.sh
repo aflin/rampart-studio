@@ -19,6 +19,9 @@
 #                            one for the GPU's memory and asks in a terminal)
 #   ./setup.sh --models klein|ming|both   the image models to install, without asking (setup.sh
 #                            asks in a terminal)
+#   ./setup.sh --model-store shared|here   where the chat models you download are kept, without asking: ~/.rampart/models,
+#                            shared with other Rampart apps, or ./models, so that all of it is in this folder (asked in a
+#                            terminal on a first install)
 #   ./setup.sh --https none|letsencrypt|files  how to serve https (asked in a terminal when the
 #                            address is not this machine only), with --domain NAME for letsencrypt,
 #                            --ssl-key FILE --ssl-cert FILE for files
@@ -49,7 +52,7 @@ ROOT=$PWD
 export PYTHONPYCACHEPREFIX=$ROOT/engine/pycache
 
 PYTHON=1 WEIGHTS=1 VERIFY=0 FP8=0 OWN_RAMPART=0 OPT_PORT= OPT_HOST= OPT_ENGINE_GPU= OPT_ENHANCER_GPU= OPT_MODELS= OPT_ENHANCER=
-OPT_HTTPS= OPT_DOMAIN= OPT_SSL_KEY= OPT_SSL_CERT= OPT_CHAT_URL= OPT_CHAT_KEY= OPT_SANDBOX= MOMOE=
+OPT_HTTPS= OPT_DOMAIN= OPT_SSL_KEY= OPT_SSL_CERT= OPT_CHAT_URL= OPT_CHAT_KEY= OPT_SANDBOX= OPT_STORE= MOMOE=
 while [ $# -gt 0 ]; do
     case $1 in
         --no-python)  PYTHON=0 ;;
@@ -72,7 +75,8 @@ while [ $# -gt 0 ]; do
         --chat-url=*) OPT_CHAT_URL=${1#*=} ;;
         --chat-key=*) OPT_CHAT_KEY=${1#*=} ;;
         --sandbox=*)  OPT_SANDBOX=${1#*=} ;;
-        --port|--host|--engine-gpu|--enhancer-gpu|--enhancer|--models|--https|--domain|--ssl-key|--ssl-cert|--chat-url|--chat-key|--sandbox)
+        --model-store=*) OPT_STORE=${1#*=} ;;
+        --port|--host|--engine-gpu|--enhancer-gpu|--enhancer|--models|--https|--domain|--ssl-key|--ssl-cert|--chat-url|--chat-key|--sandbox|--model-store)
             [ $# -gt 1 ] || { echo "$1 needs a value (see --help)" >&2; exit 1; }
             case $1 in
                 --port) OPT_PORT=$2 ;; --host) OPT_HOST=$2 ;;
@@ -80,7 +84,7 @@ while [ $# -gt 0 ]; do
                 --models) OPT_MODELS=$2 ;;
                 --https) OPT_HTTPS=$2 ;; --domain) OPT_DOMAIN=$2 ;;
                 --ssl-key) OPT_SSL_KEY=$2 ;; --ssl-cert) OPT_SSL_CERT=$2 ;; --chat-url) OPT_CHAT_URL=$2 ;; --chat-key) OPT_CHAT_KEY=$2 ;;
-                --sandbox) OPT_SANDBOX=$2 ;;
+                --sandbox) OPT_SANDBOX=$2 ;; --model-store) OPT_STORE=$2 ;;
             esac; shift ;;
         -h|--help)    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
         *)            echo "unknown option: $1 (see --help)" >&2; exit 1 ;;
@@ -398,6 +402,29 @@ else
 fi
 [ "$enh" = pup ] && [ "$rec_enh" = chat ] && echo "Note: $enh_why; consider ./setup.sh --enhancer chat"
 
+# --- where chat models are kept --------------------------------------------------------
+# rampart's store, which other rampart programs use too, or ./models: then what Rampart Studio downloads is all in its own
+# folder.  Asked on a first install; later --model-store changes it (models already downloaded stay where they are).
+valid_store() { case $1 in shared|here) return 0 ;; *) return 1 ;; esac; }
+[ -z "$OPT_STORE" ] || valid_store "$OPT_STORE" || die "--model-store $OPT_STORE: give shared or here"
+cur_store=$(conf_get MODEL_STORE) store=$OPT_STORE
+if [ -t 0 ] && [ -z "$store" ] && [ ! -e web_server/data/llm ]; then
+    say "Chat models (Enter keeps the value in brackets)"
+    echo "  Where to keep the chat models you download, for llama.cpp and MoMoE (often 5 to 100 GB each):"
+    echo "    shared  ~/.rampart/models. Preferred: other Rampart apps can use the same models"
+    echo "    here    $ROOT/models. Everything is in Rampart Studio's folder,"
+    echo "            so deleting the folder removes the models too"
+    d=shared; [ -z "$cur_store" ] || d=here
+    store=$(ask "Keep models (shared/here)" $d valid_store)
+fi
+case $store in shared) store= ;; here) store=models ;; *) store=$cur_store ;; esac
+if [ "$store" != "$cur_store" ]; then
+    conf_set MODEL_STORE "$store" "chat models are kept here (empty: ~/.rampart/models, shared with other Rampart apps)"
+    [ ! -e web_server/data/llm/models.json ] || echo "Models already downloaded stay where they are, and can still be used."
+fi
+case $store in "") store_text="~/.rampart/models, shared with other Rampart apps" ;; /*) store_text=$store ;; *) store_text=$ROOT/$store ;; esac
+echo "Chat models: kept in $store_text"
+
 # --- MoMoE ----------------------------------------------------------------------------
 # A second engine for the chat model (installed at the end, see below).  Asked in a terminal while it
 # is not installed; recommended on Linux or Windows with an NVIDIA card of 32 GB or less (an RTX 5090
@@ -507,7 +534,7 @@ fi
 models=${models:-$cur_models}
 old_models=$(conf_get MODELS)
 if [ "$models" != "$old_models" ]; then
-    conf_set MODELS "$models" "image models installed: klein, ming or ming,klein (setup.sh asks); the first loads at start"
+    conf_set MODELS "$models" "image models installed: klein, ming or ming,klein (setup.sh asks); the first is the default"
     echo "Models: $(models_name "$models"), saved in studio.conf"
     if [ -n "$old_models" ] && [ -f web_server/server.pid ] && kill -0 "$(cat web_server/server.pid)" 2>/dev/null; then
         echo "Rampart Studio is running with other models; restart it after setup: ./studio.sh restart"
@@ -520,7 +547,7 @@ fi
 # The first rampart of at least MIN_RAMPART from: $RAMPART, the one setup.sh chose before
 # (studio.conf), ./rampart, the PATH, ~/.rampart and /usr/local/rampart.  With none,
 # install one for Rampart Studio alone into ./rampart.  Its modules come from its own tree.
-MIN_RAMPART=0.8.2      # 0.8.2: single-file apps of more than one file run (studio-bundle.py)
+MIN_RAMPART=0.8.4      # 0.8.4: a browser test that fails no longer leaves Chrome running and its profile filling the sandbox's /tmp
 RAMPART_INSTALLER=${RAMPART_INSTALLER:-https://get.rampart.dev/}
 rampart_version() { "$1" --version 2>/dev/null | awk '$1 == "version:" { print $2; exit }'; }
 

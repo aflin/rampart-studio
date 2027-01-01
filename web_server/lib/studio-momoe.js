@@ -84,9 +84,9 @@ function version() {
     try { return JSON.parse(readFile(dir() + "/RELEASE.json", true)).version || null; } catch (e) { return null; }
 }
 
-/* a.b.c(-pre) against MIN_VERSION: a pre-release of it counts as it */
-function recentEnough(v) {
-    var a = String(v || "0").split("-")[0].split(".").map(Number), b = MIN_VERSION.split(".").map(Number);
+/* a.b.c(-pre) against MIN_VERSION, or `than': a pre-release of it counts as it */
+function recentEnough(v, than) {
+    var a = String(v || "0").split("-")[0].split(".").map(Number), b = (than || MIN_VERSION).split(".").map(Number);
     for (var i = 0; i < 3; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i];
     return true;
 }
@@ -207,13 +207,32 @@ function inspect(file, mmproj, draft) {
     return r;
 }
 
+/* MoMoE's own engines keep the experts in use in a pool, whose size setup takes from 0.2.0 (--pool-gib), though it does not list
+   the option.  (a git clone has no version here: not offered) */
+function hasPool(file) {
+    return recentEnough(version(), "0.2.0") && /^momoe-(metal|cuda)$/.test(inspect(file).engine || "");
+}
+function withPool(file, r) {
+    if (!r.ok || !r.options || r.options.some(function (o) { return o.flag === "--pool-gib"; }) || !hasPool(file)) return r;
+    var was = null;
+    try {
+        var c = JSON.parse(readFile(dir() + "/config/" + configName(file) + ".json", true)), i = (c.args || []).indexOf("--pool-gib");
+        if (c.pool_gib === undefined && i >= 0) was = c.args[i + 1];
+    } catch (e) {}
+    r.options.push({ flag: "--pool-gib", label: "Expert pool (GiB)", type: "float", applies: true, min: 1, default: null,
+                     help: "how much memory holds the model's experts; the rest are read from the SSD, or computed by the processor. Empty: MoMoE " +
+                           "chooses at each start, on a Mac by the memory free then" + (was ? " (" + was + " last time)" : "") +
+                           ". Larger is faster, until other programs need the memory" });
+    return r;
+}
+
 /* the setup options for this model on GPU gpu (momoe options): [{flag, label, type, choices, default,
    applies, why, applies_if, ...}] with an estimate */
 function options(file, gpu) {
     var n = byName(file), d = n && n.f.drafting, noDrafter = !!(d && d.file && !beside(file, d.file));
     var key = fileKey(file) + "#" + (gpu || "") + (noDrafter ? "#nodrafter" : "");
     var hit = cacheGet("options", key, 3600000);
-    if (hit) return hit;
+    if (hit) return withPool(file, hit);
     var a = ["options"].concat(n ? ["--family", n.f.id, "--model", n.z.id] : ["--gguf", file], "--json");
     if (gpu !== undefined && gpu !== null && gpu !== "") a.push("--gpu", String(gpu));
     var r = run(a);
@@ -222,7 +241,7 @@ function options(file, gpu) {
         if (o.flag === "--draft") { o.applies = false; o.why = "its drafter, " + d.file + ", is not here"; }
     });
     if (r.schema && r.ok) cachePut("options", key, r);
-    return r;
+    return withPool(file, r);
 }
 
 /* MoMoE's own catalog for this machine (momoe models): families, sizes, files */
@@ -300,6 +319,8 @@ function setupArgs(c, port) {
         if (v === true) a.push(f);
         else if (v !== false && v !== null && v !== undefined && v !== "") a.push(f, String(v));
     }
+    /* none given: MoMoE's own choice again (it keeps an earlier number otherwise) */
+    if (a.indexOf("--pool-gib") < 0 && hasPool(c.model)) a.push("--pool-gib", "setup");
     return a;
 }
 

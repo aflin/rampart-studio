@@ -20,19 +20,36 @@ var DIR = serverConf.dataRoot + "/llm";
 var JOBS = DIR + "/downloads";
 var HF = getenv("HF_ENDPOINT") || "https://huggingface.co";
 
+/* where the chat models are kept: rampart's store, shared with other rampart programs, or a folder of Studio's own (studio.conf
+   MODEL_STORE, relative to Studio's folder; setup.sh asks on a first install) */
+var ownCache, ownAt = 0;
+function ownStore() {
+    if (Date.now() - ownAt < 3000) return ownCache;
+    var d = null, root = process.scriptPath + "/..";
+    try {
+        var m = /^MODEL_STORE=([^ #\r\n]*)/m.exec(readFile(root + "/studio.conf", true));
+        d = m && m[1].replace(/"/g, "").replace(/^\.\//, "").replace(/\/+$/, "") || null;
+        if (d && d.charAt(0) !== "/" && !/^[A-Za-z]:/.test(d)) d = realPath(root) + "/" + d;
+    } catch (e) {}
+    ownAt = Date.now();
+    return (ownCache = d);
+}
 function genDir() {
-    return models.modelsDir + "/gen";
+    return (ownStore() || models.modelsDir) + "/gen";
 }
 
 function quote(s) {
     return "'" + String(s).replace(/'/g, "'\\''") + "'";
 }
 
-/* the same rule as rampart-models.js: a speculative-decoding draft, by its path */
+/* a speculative-decoding draft, by its path: rampart-models.js's rule (the name's start, or its folder), and the kind inside
+   the name: Qwen3.8-Flash-Next-DFlash2-Q4_K_M.gguf, X-MTP-draft.gguf, and <model>-mtp-X.gguf as rampart-models.js saves them.
+   (X-Q4_K_M-MTP.gguf and X-MTP-Q4_K_M.gguf are models with the MTP layer in them.) */
 function draftKind(p) {
     var b = String(p).split("/").pop(), m = /^(mtp|dflash2?|dspark|eagle\d*|lilicorr)[-_]/i.exec(b);
     if (m) return m[1].toLowerCase();
-    m = /(?:^|\/)(mtp|dflash2?|dspark|eagle\d*|lilicorr)\//i.exec(p);
+    m = /(?:^|\/)(mtp|dflash2?|dspark|eagle\d*|lilicorr)\//i.exec(p) || /[-_.](dflash2?|dspark|eagle\d*|lilicorr)[-_.]/i.exec(b) ||
+        /[-_.](mtp)[-_.]draft[-_.]/i.exec(b) || /^[a-z0-9._-]+-(mtp)-(?!\d{5}-of-|(?:UD-|ud-)?[Ii]?[Qq]\d|[Bb]?[Ff]16|[Ff]32|[Mm][Xx][Ff][Pp])(?=.*[A-Z])/.exec(b);
     return m ? m[1].toLowerCase() : null;
 }
 
@@ -507,7 +524,8 @@ function wanted(x) {
 function outdated(x) {
     var here = genDir() + "/" + String(x.path || x.name).split("/").pop(), s = null, old;
     old = (x.previous || []).filter(function (p) { return p.kept === false; });
-    if (!old.length || x.used_here === false || !(s = stat(here))) return false;
+    /* used_with: it is only for other machines.  (used_here false alone: not by default, as Qwen4's on a Mac) */
+    if (!old.length || (x.used_here === false && x.used_with) || !(s = stat(here))) return false;
     old = old.filter(function (p) { return p.bytes === s.size; });
     return old.length > 0 && old.some(function (p) { return p.sha256 === require(lib + "studio-momoe.js").sha256(here); });
 }
@@ -597,6 +615,7 @@ function startJob(job) {
     var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     job.id = id; job.state = "queued"; job.created = Date.now(); job.manifest = DIR + "/models.json";
     if (job.quant === undefined) job.quant = null;
+    if (ownStore()) { job.dir = genDir(); mkdir(job.dir); }      /* (else rampart-models.js's own store, with its records) */
     writeFile(jobPath(id), JSON.stringify(job));
     var pid = require(lib + "studio-llamaserver.js").launch(JOBS,
         [process.installPath + "/bin/rampart", lib + "studio-model-download.js", jobPath(id)], id + ".log");

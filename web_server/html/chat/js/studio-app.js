@@ -621,6 +621,8 @@
             return;
         }
         if (m.stopped) after.appendChild(el('div', 'stopped', 'Stopped'));
+        var dls = downloads(m);
+        if (dls) after.appendChild(dls);
         if (m.sources && m.sources.length) after.appendChild(sourceChips(m.sources));
         var bar = el('div', 'bar');
         bar.appendChild(button('Copy', 'ghost', function (e) { copy(answerText(m), e.target); }));
@@ -633,6 +635,94 @@
         if (m.usage && m.usage.perSecond) info.push(m.usage.perSecond.toFixed(1) + ' tok/s');
         if (info.length) bar.appendChild(el('span', 'info', info.join(' · ')));
         after.appendChild(bar);
+    }
+
+    /* ---- the files offered in the chat (show_files, bundle_app): their links are at the step that made them, which can be
+       far up.  Repeated under the answer, with any offered earlier that the answer names; and the names become links ---- */
+
+    function offeredIn(m, found) {
+        (m.parts || []).forEach(function (p) {
+            (p.files || []).forEach(function (f) {
+                if ((f.shown || f.folder) && !f.image && /^\/apps\/chat\/sandbox-(file|zip)\?/.test(f.url || '')) {
+                    delete found[f.path];               /* made again: the newest, last */
+                    found[f.path] = f;
+                }
+            });
+        });
+        return found;
+    }
+
+    function fileLink(f, text, cls) {
+        var a = el('a', cls || '', text);
+        a.href = f.url;
+        a.setAttribute('download', f.folder ? '' : f.path.replace(/^.*\//, ''));
+        a.title = 'Download ' + f.path + (f.folder ? ' as .zip' : '');
+        return a;
+    }
+
+    /* make the names of files in an answer's text links -> the files named.  By path, or by name alone when it is one
+       file's; whole names only, and not in code blocks (commands) */
+    function linkNames(node, files) {
+        var names = {}, named = [], paths = Object.keys(files);
+        paths.forEach(function (p) {
+            var base = p.replace(/^.*\//, '');
+            names[p] = files[p];
+            if (base.length > 5 && !files[p].folder && paths.filter(function (q) { return q.replace(/^.*\//, '') === base; }).length === 1)
+                names[base] = files[p];
+        });
+        function file(s) {
+            s = s.trim().replace(/^sandbox:/, '').replace(/^(\/home\/[^\/]+|~|\.)\//, '').replace(/^\//, '').replace(/\/$/, '');
+            return Object.prototype.hasOwnProperty.call(names, s) ? names[s] : null;
+        }
+        function use(f) { if (named.indexOf(f) < 0) named.push(f); return f; }
+        var walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), texts = [], t;
+        while ((t = walk.nextNode())) if (!t.parentNode.closest('pre, .code-block, button')) texts.push(t);
+        texts.forEach(function (t) {
+            var link = t.parentNode.closest('a'), bits = t.nodeValue.split(/([^\s"'`()\[\]<>,;:!?*|]+)/), out = document.createDocumentFragment(), hit = false;
+            if (link) {                                 /* the model's own idea of a link to it */
+                var href = '', to;
+                try { href = decodeURIComponent(link.getAttribute('href') || ''); } catch (e) {}
+                to = file(href) || (/^https?:/i.test(href) ? null : file(t.nodeValue));
+                if (to) { use(to); link.href = to.url; link.setAttribute('download', to.folder ? '' : to.path.replace(/^.*\//, '')); link.removeAttribute('target'); }
+                return;
+            }
+            var code = t.parentNode.closest('code');
+            if (code && !file(code.textContent)) return;        /* a command that has the name in it */
+            bits.forEach(function (b, i) {
+                var end = i % 2 ? /\.*$/.exec(b)[0] : '', w = end ? b.slice(0, -end.length) : b, f = i % 2 && w ? file(w) : null;
+                /* a folder's plain name is an ordinary word unless it is written as code or as a path */
+                if (f && f.folder && w.indexOf('/') < 0 && !code) f = null;
+                if (!f) return out.appendChild(document.createTextNode(b));
+                hit = true;
+                out.appendChild(fileLink(use(f), w));
+                if (end) out.appendChild(document.createTextNode(end));
+            });
+            if (hit) t.parentNode.replaceChild(out, t);
+        });
+        return named;
+    }
+
+    function downloads(m) {
+        var c = conv, before = {}, i = c ? c.messages.indexOf(m) : -1;
+        for (var j = 0; j <= i; j++) offeredIn(c.messages[j], before);
+        if (!Object.keys(before).length) return null;
+        var list = offeredIn(m, {});
+        m.parts.forEach(function (p) {
+            var node = nodes.get(p);
+            if (p.type !== 'text' || !node) return;
+            if (!node._named) node._named = linkNames(node, before);
+            node._named.forEach(function (f) { if (!list[f.path]) list[f.path] = f; });
+        });
+        var paths = Object.keys(list);
+        if (!paths.length) return null;
+        var box = el('div', 'sources downloads');
+        box.appendChild(el('span', 'label', 'Downloads'));
+        paths.slice(-12).forEach(function (p) {
+            var f = list[p], a = fileLink(f, '⬇ ' + (f.path === '(home)' ? f.path : f.path.replace(/^.*\//, '')) + (f.folder ? '.zip' : ''), 'chip');
+            a.appendChild(el('small', '', sizeText(f.size)));
+            box.appendChild(a);
+        });
+        return box;
     }
 
     function renderUser(box, m) {
@@ -798,6 +888,7 @@
             if (node._text !== p.text || (final && !node._final)) {
                 node._text = p.text;
                 node._final = !!final;
+                node._named = null;
                 StudioMarkdown.render(node, p.text, final);
             }
             return;

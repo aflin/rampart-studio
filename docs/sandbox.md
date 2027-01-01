@@ -44,6 +44,8 @@ with bubblewrap, one per chat, kept between commands:
   SHA-256), also when the sandbox has no internet access, and keeps it in `web_server/data/rampart-builds/`, which
   sandboxes see read-only; it may be deleted. Modules that are more than files beside the program (rampart-python,
   the local AI ones) cannot go in a bundle. The chat shows how to start each file beside its download.
+- What `show_files` and `bundle_app` offered is listed again under the answer (Downloads), and a file's name in a later
+  answer is its download link.
 - With Code on, a message may take up to 60 tool calls (an administrator setting; 12 otherwise). At the limit
   the model says what is done and what is left, and the user can tell it to continue.
 - Files attached with Code on are also put in the sandbox, in `~/uploads/` (as the original file; the model is

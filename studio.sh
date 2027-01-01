@@ -3,6 +3,7 @@
 # the chat (web_server/), and the models it runs with llama-server (the chat model and the prompt
 # enhancer, pup: the Models page).  Settings: studio.conf.
 #   ./studio.sh {start|stop|restart|status}
+#   ./studio.sh start --port 9000 --host 0.0.0.0   on that address this time, not studio.conf's (also restart)
 #   ./studio.sh engine-restart            restart the image engine alone (with studio.conf's
 #                                         ENGINE_GPU: the Models page runs it after a change)
 #   ./studio.sh adduser NAME [--admin]    create an account (asks for its password)
@@ -16,11 +17,42 @@ ROOT=$PWD
 RAMPART= WEB_PORT=8088 HOST= BIND_ALL= ENGINE_PORT=8189 ENGINE_GPU= ENHANCER_GPU= ENHANCER_SEQS=8 ENHANCER_GPU_LAYERS=all MODELS=klein KEEP_MODELS_LOADED=0 IMAGE_MAX_MP=4 ENGINE_ARGS=
 HTTPS= DOMAIN= SSL_KEY= SSL_CERT= CHAT_URL= CHAT_KEY= SANDBOX_PATHS= LLM_PORT=8190 PUP_PORT= PROMPT_ENHANCER=pup
 [ -f studio.conf ] && . ./studio.conf
+# HOST: the address to listen on, 0.0.0.0 for every interface (settings from before HOST: BIND_ALL=1)
+[ -n "$HOST" ] || { [ "$BIND_ALL" = 1 ] && HOST=0.0.0.0 || HOST=127.0.0.1; }
+# start and restart --port N --host ADDRESS: that web address, until the next start; kept for status while it runs
+CONF_ADDRESS="$HOST $WEB_PORT" ADDRESS_FILE=web_server/server.address OPT_ADDRESS=
+bad() { echo "$*"; exit 1; }
+valid_host() {   # an IPv4 address, as setup.sh takes it
+    local IFS=. o
+    [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    for o in $1; do [ "$((10#$o))" -le 255 ] || return 1; done
+}
+address_options() {
+    local o v
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --port=*|--host=*) o=${1%%=*} v=${1#*=}; shift ;;
+            --port|--host)     o=$1 v=${2:-}; shift; [ $# = 0 ] || shift ;;
+            *) bad "unknown option: $1 (start and restart take --port N and --host ADDRESS)" ;;
+        esac
+        if [ "$o" = --port ]; then
+            [[ $v =~ ^[0-9]{1,5}$ ]] && [ "$((10#$v))" -ge 1 ] && [ "$((10#$v))" -le 65535 ] || bad "--port: give a number from 1 to 65535"
+            WEB_PORT=$((10#$v))
+        else
+            [ "$v" = localhost ] && v=127.0.0.1
+            valid_host "$v" || bad "--host: give an IPv4 address (127.0.0.1: this machine only, 0.0.0.0: every interface)"
+            HOST=$v
+        fi
+        OPT_ADDRESS=1
+    done
+}
+case $1 in
+    start|restart) address_options "${@:2}" ;;
+    *) [ -s $ADDRESS_FILE ] && read -r HOST WEB_PORT < $ADDRESS_FILE ;;
+esac
 # who writes the Images page's enhanced captions: pup (FLUX's own, loaded at start), chat (Studio's
 # chat model), none (setup.sh recommends one for the GPU's memory)
 case $PROMPT_ENHANCER in pup|chat|none) ;; *) PROMPT_ENHANCER=pup ;; esac
-# HOST: the address to listen on, 0.0.0.0 for every interface (settings from before HOST: BIND_ALL=1)
-[ -n "$HOST" ] || { [ "$BIND_ALL" = 1 ] && HOST=0.0.0.0 || HOST=127.0.0.1; }
 export CUDA_DEVICE_ORDER=PCI_BUS_ID   # GPU numbers match nvidia-smi
 export RIS_WEB_PORT=$WEB_PORT RIS_HOST=$HOST RIS_ENGINE_PORT=$ENGINE_PORT RIS_ENHANCER_SEQS=$ENHANCER_SEQS
 export RIS_ENHANCER_GPU_LAYERS=$ENHANCER_GPU_LAYERS RIS_PROMPT_ENHANCER=$PROMPT_ENHANCER
@@ -62,7 +94,7 @@ SCHEME=http
 [ -n "$HTTPS" ] && SCHEME=https
 [ "$HTTPS" = letsencrypt ] && [ -n "$DOMAIN" ] && SHOW_HOST=$DOMAIN
 SHOW_URL="$SCHEME://$SHOW_HOST:$WEB_PORT"
-{ [ "$SCHEME:$WEB_PORT" = https:443 ] || [ "$SCHEME:$WEB_PORT" = http:80 ]; } && SHOW_URL="$SCHEME://$SHOW_HOST"
+case $SCHEME:$WEB_PORT in https:443|http:80) SHOW_URL="$SCHEME://$SHOW_HOST" ;; esac
 CHECK_URL="$SCHEME://$CHECK_HOST:$WEB_PORT"
 
 web() {
@@ -168,6 +200,13 @@ start() {
     web status 2>/dev/null | grep -q "is running" && web_up=1
     engine status >/dev/null 2>&1 && engine_up=1
     if [ $web_up = 1 ] && [ $engine_up = 1 ]; then
+        # where it runs, which can be another address than this start's
+        local on; on=$(cat $ADDRESS_FILE 2>/dev/null); on=${on:-$CONF_ADDRESS}
+        if [ "$on" != "$HOST $WEB_PORT" ]; then
+            echo "Rampart Studio is already running, on ${on% *} port ${on#* }."
+            [ -z "$OPT_ADDRESS" ] || { echo "To change it:  ./studio.sh restart --host $HOST --port $WEB_PORT"; return 1; }
+            return 0
+        fi
         echo "Rampart Studio is already running: $SHOW_URL/  (./studio.sh restart to restart it)"
         return 0
     fi
@@ -192,6 +231,7 @@ start() {
     else
         web start | tail -1
         [ "${PIPESTATUS[0]}" = 0 ] || return 1
+        if [ "$HOST $WEB_PORT" != "$CONF_ADDRESS" ]; then echo "$HOST $WEB_PORT" > $ADDRESS_FILE; else rm -f $ADDRESS_FILE; fi
     fi
     # it answers once it has started
     local up=0
@@ -212,10 +252,13 @@ start() {
         echo "RIS Engine already running."
     else
         echo "Starting the image engine..."
+        # it loads the image model it had when it stopped, if any; not beside a chat model it takes turns with
+        local noload=
+        [ "$(as_owner "$RAMPART" web_server/web_server_conf.js llm hasgpu 2>/dev/null | tail -1)" = yes ] && noload=--no-load
         # shellcheck disable=SC2086  # ENGINE_ARGS is a list of options
         # all or nothing: a page that is up but cannot make images looks like a working Studio
         if ! engine start --port "$ENGINE_PORT" --out "$ROOT/web_server/data/ris/images" \
-                --models "$MODELS" --max-mp "${IMAGE_MAX_MP:-4}" $([ "$KEEP_MODELS_LOADED" = 1 ] && echo --keep-loaded) $ENGINE_ARGS; then
+                --models "$MODELS" --max-mp "${IMAGE_MAX_MP:-4}" $noload $([ "$KEEP_MODELS_LOADED" = 1 ] && echo --keep-loaded) $ENGINE_ARGS; then
             web stop >/dev/null 2>&1 || true
             echo "Stopped the web server as well: Rampart Studio is not running."
             echo "Fix the problem above, then run ./studio.sh start again."
@@ -231,6 +274,7 @@ start() {
 
 stop() {
     web stop | tail -1
+    rm -f $ADDRESS_FILE
     engine stop
     as_owner "$RAMPART" web_server/web_server_conf.js llm stop
 }
@@ -299,5 +343,6 @@ case $1 in
                # shellcheck disable=SC2086  # ENGINE_ARGS is a list of options
                engine start --port "$ENGINE_PORT" --out "$ROOT/web_server/data/ris/images" \
                    --models "$MODELS" --max-mp "${IMAGE_MAX_MP:-4}" $([ "$KEEP_MODELS_LOADED" = 1 ] && echo --keep-loaded) $ENGINE_ARGS ;;
-    *)         echo "usage: $0 {start|stop|restart|status|adduser NAME [--admin]|users|setlevel NAME admin|user|certsetup|engine-restart}"; exit 1 ;;
+    *)         echo "usage: $0 {start|stop|restart|status|adduser NAME [--admin]|users|setlevel NAME admin|user|certsetup|engine-restart}"
+               echo "start and restart take --port N and --host ADDRESS, for that run; otherwise studio.conf's (WEB_PORT=${CONF_ADDRESS#* } HOST=${CONF_ADDRESS% *})"; exit 1 ;;
 esac

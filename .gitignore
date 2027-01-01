@@ -2,6 +2,7 @@
 /rampart/
 /momoe/
 /momoe.previous/
+/models/
 /demo/
 /engine/pylib/
 /engine/pycache/
@@ -16,6 +17,7 @@
 /web_server/logs/
 /web_server/server.pid
 /web_server/server.fg.pid
+/web_server/server.address
 /web_server/letsencrypt_wd/
 /engine/engine.pid
 /engine/engine.args

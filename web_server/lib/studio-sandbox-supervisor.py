@@ -168,6 +168,19 @@ def emit(ev):
     sys.stdout.flush()
 
 
+def tmp_full():
+    """{"tmp": [used, size] in MB} when a /tmp of the sandbox's own (Linux: in memory, and small) is over 80% full, else {}"""
+    try:
+        if os.path.ismount(TMP):
+            s = os.statvfs(TMP)
+            used, size = (s.f_blocks - s.f_bfree) * s.f_frsize, s.f_blocks * s.f_frsize
+            if size and used > 0.8 * size:
+                return {"tmp": [used >> 20, size >> 20]}
+    except OSError:
+        pass
+    return {}
+
+
 def killgroup(pid):
     try:
         os.killpg(pid, signal.SIGKILL)
@@ -216,7 +229,7 @@ async def run(req):
     shutil.rmtree(d, ignore_errors=True)
     procs.pop(rid, None)
     last_active = time.monotonic()
-    emit({"t": "exit", "id": rid, "code": rc if rc >= 0 else -1, "sig": -rc if rc < 0 else 0, "why": info["why"]})
+    emit({"t": "exit", "id": rid, "code": rc if rc >= 0 else -1, "sig": -rc if rc < 0 else 0, "why": info["why"], **tmp_full()})
 
 
 def quit_all():

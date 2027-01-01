@@ -26,6 +26,9 @@ Two image models can be installed, and Studio's Model box switches between them:
   MP image takes about a minute, four 256 px previews about 30 s and a 1 MP edit about 2.5 minutes (each about
   16 s more when the Mac is short of memory, as below).
 
+The image model that was loaded when Rampart Studio stopped is loaded again when it starts, as the chat model is (where the two
+take turns on one GPU, only the chat model). Otherwise it loads with the first image, or with **Load** on the Models page.
+
 One model is loaded at a time: choosing the other in the Model box unloads the first and loads the chosen one as
 soon as the jobs in progress finish (on an RTX 4070 Ti: Ming-Image in about 17 s, Klein in about 12 s; Klein's
 first load after Studio starts takes about a minute, while its kernels compile). New images, edits and upscales

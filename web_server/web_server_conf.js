@@ -463,6 +463,8 @@ if(module && module.exports){
          llm autostart   start each that was running when Rampart Studio stopped, and wait for it
                          to load (the engine starts after them and sizes itself to what is left)
          llm stop        stop them (they start again with Rampart Studio)
+         llm hasgpu      "yes" when the chat model and the image model take turns on one GPU and
+                         it is the chat model's: the engine then starts without its model
          llm status      a line each                                                 */
     var u = rampart.utils, llm = require(process.scriptPath + "/lib/studio-llamaserver.js");
     var what = process.argv[3], r;
@@ -492,6 +494,9 @@ if(module && module.exports){
             u.printf("%s: %s\n", x[0], st.state === "ready" ? "ready" : st.state === "loading" ? "still loading; going on" :
                      "did not start (" + st.state + "); see web_server/data/" + x[2]);
         });
+    } else if (what == "hasgpu") {
+        var turns = require(process.scriptPath + "/lib/studio-gputurns.js");
+        u.printf("%s\n", turns.active() && turns.chatOnGpu() ? "yes" : "no");
     } else if (what == "stop") {
         parts.forEach(function (x) {
             if (x[1].status().running) { x[1].stop({ keep: true }); u.printf("%s stopped\n", x[0]); }
@@ -507,7 +512,7 @@ if(module && module.exports){
                             st.config.name, st.state, st.host, st.port, st.config.gpu ? ", GPU " + st.config.gpu : "");
         });
     } else {
-        u.fprintf(u.stderr, "usage: rampart web_server_conf.js llm autostart|stop|status\n");
+        u.fprintf(u.stderr, "usage: rampart web_server_conf.js llm autostart|stop|hasgpu|status\n");
         process.exit(1);
     }
 

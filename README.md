@@ -65,7 +65,7 @@ From a version before 0.1.6, which has no `upgrade.sh`, run the install command 
 
 ## Everyday commands
 
-    ./studio.sh start | stop | restart | status
+    ./studio.sh start | stop | restart | status      # start --port 9000 --host 0.0.0.0: another address this time
     ./studio.sh adduser NAME [--admin]
     ./setup.sh                 # change settings; safe to run again
 

@@ -166,7 +166,7 @@ dialog .field select, dialog .field input { width: 100%; }
         <input type="search" id="hfQuery" placeholder="Search GGUF models, or paste org/repo" style="flex: 1; min-width: 200px">
         <button type="submit">Search</button>
       </form>
-      <p class="note" style="margin: 0 0 10px">Downloads go to rampart's model store and are listed under Rampart models.</p>
+      <p class="note" style="margin: 0 0 10px">Downloads go to the same folder and are listed under Rampart models.</p>
       <div class="list" id="hfResults"></div>
     </div>
 
@@ -1059,7 +1059,7 @@ dialog .field select, dialog .field input { width: 100%; }
       act.appendChild(document.createTextNode(" "));
       act.appendChild(button(m.added ? "Forget" : "Delete", "danger", function () {
         if (!confirm(m.added ? "Forget " + m.name + "? Rampart Studio stops listing it; its files are not touched (a rescan adds it again)."
-                             : "Delete " + m.name + "'s files from rampart's model store (" + gb(m.bytes) + ")?" +
+                             : "Delete " + m.name + "'s files (" + gb(m.bytes) + ")?" +
                                (m.mmproj || m.draft ? " Its vision encoder and draft go too, unless another model uses them." : "") +
                                " This cannot be undone.")) return;
         post("delete.json", { file: m.file }).then(refresh, fail);
@@ -1149,7 +1149,20 @@ dialog .field select, dialog .field input { width: 100%; }
     var preDr = pre && pre.draft && (change || knownDr(pre.draft)) ? pre.draft : null;
     if (preDr && (!m.draft || preDr.file !== m.draft.file))
       option(dr, dkey(preDr), shortName(preDr.file) + " (" + preDr.kind + ", " + preWord + ")");
-    var d0 = pre ? preDr : m.draft;
+    /* others on this machine named for this model, or for the one it was made from (Qwen3.8-Flash-Next-DFlash2 for
+       Qwen3.8-Flash-Next-Uncensored) */
+    var plain = function (f) { return shortName(f).toLowerCase().replace(/^(mtp|dflash2?|dspark|eagle\d*|lilicorr)[-_]/, "")
+                                       .replace(/[-_.](mtp|dflash2?|dspark|eagle\d*|lilicorr)([-_.].*)?$/, "")
+                                       .replace(/[-_.](ud-)?(i?q\d|b?f16|f32|mxfp\d).*$/, "").replace(/\.gguf$/, "").replace(/[^a-z0-9]/g, ""); };
+    var mine = plain(m.file), same = null;          /* same: named exactly for it (files put here by hand) */
+    st.installed.draft.forEach(function (d) {
+      var its = plain(d.file);
+      if (its.length > 5 && mine.indexOf(its) === 0 && !(m.draft && m.draft.file === d.file) && !(preDr && preDr.file === d.file))
+        option(dr, dkey(d), shortName(d.file) + " (" + d.kind + ")");
+      if (its === mine && !same) same = d;
+    });
+    draftChosen = !!pre; draftTried = {}; draftWhy = "";
+    var d0 = pre ? preDr : m.draft || same;
     dr.value = d0 ? dkey(d0) : "";
     $("sExtra").value = pre ? (pre.extra || "") : "";
     /* memory: on unified memory, moving weights to the CPU saves nothing, so those are not offered */
@@ -1227,8 +1240,23 @@ dialog .field select, dialog .field input { width: 100%; }
   }
   $("sEngine").addEventListener("change", applyEngine);
   ["sGpu", "sMmproj", "sDraft"].forEach(function (id) {
-    $(id).addEventListener("change", function () { if (momoeOn()) loadMomoe(); });
+    $(id).addEventListener("change", function () {
+      if (id === "sDraft") { draftChosen = true; draftWhy = ""; }
+      if (momoeOn()) loadMomoe();
+    });
   });
+  /* the draft was picked by the dialog, not the user, and MoMoE cannot use it here: one it can, if there is one, else none */
+  var draftChosen = false, draftTried = {}, draftWhy = "";
+  function draftAside(why, possible) {
+    if (draftChosen) return false;
+    draftTried[$("sDraft").value] = true;
+    draftWhy = shortName(draftFile()) + " is not used: " + why + ".";
+    var next = Array.prototype.filter.call($("sDraft").options, function (o) {
+      return o.value && !draftTried[o.value] && (possible || []).indexOf(JSON.parse(o.value).kind) >= 0; })[0];
+    $("sDraft").value = next ? next.value : "";
+    loadMomoe();
+    return true;
+  }
 
   function draftFile() { return $("sDraft").value ? JSON.parse($("sDraft").value).file : ""; }
 
@@ -1300,6 +1328,8 @@ dialog .field select, dialog .field input { width: 100%; }
       else if (mm && mm.ok === false) errs.push("Vision encoder: " + mm.why);
       else if (mm && mm.same_model === false) notes.push(mm.note || "This vision encoder was made for " + mm.made_for + ".");
     }
+    if (draftFile() && dr && dr.ok === false && draftAside(dr.why, ins.drafting.possible)) return;
+    if (draftWhy) notes.push(draftWhy);
     if (draftFile()) {
       if (dr && dr.ok === false) errs.push("Draft: " + dr.why);
       else $("draftNote").textContent = "MoMoE drafts with this file.";
@@ -1753,7 +1783,7 @@ dialog .field select, dialog .field input { width: 100%; }
         } else {
           if (job && job.state === "error") { act.appendChild(el("span", "badge bad", "download failed")); act.title = job.error || ""; act.appendChild(document.createTextNode(" ")); }
           act.appendChild(button(job && job.state === "error" ? "Retry" : "Download", "primary", function () {
-            if (!confirm("Download " + f.title + " " + (z.label || z.id) + " (" + (moGb(z) || "?") + " GB) into rampart's model store?")) return;
+            if (!confirm("Download " + f.title + " " + (z.label || z.id) + " (" + (moGb(z) || "?") + " GB) into " + st.modelsDir + "?")) return;
             var key = f.id + ":" + z.id;
             moStarting[key] = true;
             showMoCatalog();

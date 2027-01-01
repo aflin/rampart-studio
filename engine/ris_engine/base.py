@@ -374,6 +374,7 @@ class EngineBase:
         self.unload_wanted = False  # unload every model when the loop is free (Studio: make room for a chat model)
         self.last = None  # the model unloaded that way: what the next request without one loads again
         self.loading_since = None  # when the load in progress began (time.time())
+        self._loaded_file = os.path.join(out_dir, ".engine-loaded.json")  # see _remember()
         self._load_times_file = os.path.join(out_dir, ".engine-load-times.json")
         try:
             import json
@@ -411,6 +412,30 @@ class EngineBase:
         except OSError:
             pass
 
+    def _remember(self):
+        """Keep which models are loaded, the current one last, for load_last() at the next start."""
+        try:
+            import json
+            with open(self._loaded_file, "w") as f:
+                json.dump(sorted(self.loaded, key=lambda n: n == self.current), f)
+        except OSError:
+            pass
+
+    def load_last(self, load=True):
+        """At startup: load again what was loaded when the engine stopped, if anything (load=False: nothing, and nothing
+        the next time either).  A model that cannot load stops the engine, once: it is not tried at the start after that."""
+        try:
+            import json
+            with open(self._loaded_file) as f:
+                names = [n for n in json.load(f) if n in self.models] if load else []
+        except (OSError, ValueError, TypeError):
+            names = []
+        self._remember()
+        for name in names if self.keep_loaded else names[-1:]:
+            self.load(name)
+        if not names:
+            self._measure()
+
     def _measure(self):
         """The memory free on a card of its own before a model loads, in GB; None where the GPU shares the system's."""
         self.card_free = None
@@ -426,10 +451,12 @@ class EngineBase:
     def load(self, name):
         """Load a model now (at startup, so a failure stops the engine before it listens)."""
         t0 = time.time()
-        self._measure()
+        if not self.loaded:
+            self._measure()
         self.loaded[name] = self.models[name].load()
         self.current = name
         self._loaded_in(name, time.time() - t0)
+        self._remember()
 
     def run(self):
         """The GPU loop; never returns.  Call it from the main thread: compiled code is only
@@ -510,6 +537,7 @@ class EngineBase:
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+        self._remember()
 
     # --- client side (any thread) -------------------------------------------------
 
@@ -685,6 +713,7 @@ class EngineBase:
                     for name in list(self.loaded):
                         self.log(f"unloading {self.models[name].label} (to free its memory)")
                         self._unload(name)
+                    self._remember()
                     continue
                 # the oldest waiting job needs a model that is not loaded: switch once nothing is active;
                 # with nothing to do, load the model chosen in Studio

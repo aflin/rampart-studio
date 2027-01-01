@@ -160,6 +160,8 @@ def main():
                         "Klein), ming (Ming-Image-0.2-Design); default klein")
     p.add_argument("--keep-loaded", action="store_true",
                    help="keep every model loaded once used, instead of one at a time (GPUs with room for them)")
+    p.add_argument("--no-load", action="store_true",
+                   help="load no model at start (default: the one loaded when the engine stopped, if any)")
     p.add_argument("--max-active", type=int, default=16, help="images in progress at once (the rest wait in line)")
     p.add_argument("--pass-tokens", type=int, default=3584,
                    help="token budget of one pass, about what keeps the GPU busy: one preview set is ~3300 "
@@ -218,12 +220,12 @@ def main():
                 return MingEngine(weights, args.device, log=log, gpu_memory=args.gpu_memory,
                                   working_memory=working_memory("ming"))
         engine.add_model("ming", "Ming-Image", load_ming, can_edit=True)
-    # in --models order: the first is loaded at start, and is what a request without a model falls back to
+    # in --models order: the first is what a request without a model falls back to
     for name in models:
         {"klein": add_klein, "ming": add_ming}[name]()
     if not MAC:
         make_room_for_cuda(log)
-    engine.load(models[0])  # now, so a model that cannot load stops the engine before it listens
+    engine.load_last(not args.no_load)  # now, so a model that cannot load stops the engine before it listens
     server = ThreadingHTTPServer((args.listen, args.port), Handler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()

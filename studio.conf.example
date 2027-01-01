@@ -40,7 +40,7 @@ PROMPT_ENHANCER=       # who writes the Images page's enhanced captions (setup.s
                        # (setup.sh recommends one for the GPU's memory; the Models page changes it)
 
 ENHANCER_SEQS=8        # pup: captions it writes at once (each reserves 4096 tokens, ~0.2 GB)
-MODELS=klein           # image models installed: klein, ming or ming,klein (setup.sh asks); the first loads at start
+MODELS=klein           # image models installed: klein, ming or ming,klein (setup.sh asks); the first is the default
 KEEP_MODELS_LOADED=0   # 1: keep every model loaded once used, for GPUs with room for both (about 24 GB;
                        # on a Mac about 50 GB of memory);
                        # 0: one at a time, the other unloaded when Studio's Model box switches
@@ -49,6 +49,8 @@ GPU_TURNS=auto         # the chat model and the image model taking turns on one 
                        # at most GPU_TURNS_MAC_GB GiB; on: always; off: keep both loaded
 GPU_TURNS_NVIDIA_GB=24
 GPU_TURNS_MAC_GB=32
+MODEL_STORE=           # where downloaded chat models are kept.  Empty: ~/.rampart/models, shared with other Rampart apps;
+                       # models: ./models, so everything is in this folder (setup.sh asks on a first install)
 IMAGE_MAX_MP=4         # the largest images offered, in megapixels: 1, 2, 4, 6 or 8 (the Images page's Settings).  On a
                        # card with memory of its own more than 4 keeps more of it free, so on a small card
                        # part of the image model streams from CPU memory (hardly slower)

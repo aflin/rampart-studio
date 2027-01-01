@@ -89,7 +89,7 @@ function definitions(user, conv) {
         "app, ask or offer to make a single file with bundle_app) and say how to start it and what address it then has.";
     var path = { type: "string", description: "A path relative to " + home + ", or absolute within it." };
     var readPath = { type: "string", description: "A path relative to " + home + ", or absolute within it or within " +
-                     sandbox.rampartInside() + " (Rampart's own files)." };
+                     (sandbox.tmpInside() ? "/tmp or " : "") + sandbox.rampartInside() + " (Rampart's own files)." };
     function tool(name, description, properties, required) {
         return { type: "function", function: { name: name, description: description,
                  parameters: { type: "object", properties: properties, required: required } } };
@@ -140,7 +140,8 @@ function definitions(user, conv) {
         tool("show_files", "Show files or folders of the sandbox to the user, in the chat: images are shown, text and " +
              "code files in a viewer (an HTML file can also be previewed, statically), and each can be downloaded; a " +
              "folder is offered as .zip and .tar.gz downloads (made for you: do not pack it yourself). Use it when you finish a task, for what the user will want to see " +
-             "or take away (the main files, or the project's folder), not for every file you touched.",
+             "or take away (the main files, or the project's folder), not for every file you touched. The user gets a download only through this tool (or bundle_app): a file name or " +
+             "path you write is not a link. Call it again whenever they ask for a file or its link again.",
              { paths: { type: "array", items: { type: "string" }, description: "Files or folders, in " + home + "." } },
              ["paths"]),
         tool("bundle_app", "Make a Rampart app in the sandbox into a single executable file that holds Rampart, its " +
@@ -237,9 +238,12 @@ function insidePath(home, p, dflt) {
     return p === home || p.indexOf(home + "/") === 0 ? p : null;
 }
 
-/* a path that may be read: in the home, or in rampart's folder (its examples and modules), which the sandbox sees read-only */
+/* a path that may be read: in the home, in the sandbox's /tmp, or in rampart's folder (its examples and modules), which the
+   sandbox sees read-only */
 function readable(home, p, dflt) {
-    return insidePath(home, p, dflt) || (String(p || "").trim().charAt(0) === "/" ? insidePath(sandbox.rampartInside(), p) : null);
+    var hit = insidePath(home, p, dflt), tmp = sandbox.tmpInside();
+    if (hit || String(p || "").trim().charAt(0) !== "/") return hit;
+    return (tmp && insidePath(tmp, p)) || insidePath(sandbox.rampartInside(), p);
 }
 
 function quote(s) {
@@ -295,7 +299,7 @@ function bundle(turn, home, args, alive, done) {
                     var how = howToRun(m.platform, m.path.replace(/^.*\//, ""), scan.server);
                     return "- " + m.platform + ": " + m.path.slice(home.length + 1) + " (" + (m.size / 1048576).toFixed(1) + " MB). To run it, in a terminal, " +
                            "in the folder it is in: `" + how.cmd.replace(/\n/g, "; ") + "`. " + how.note;
-                }).join("\n") + "\nThe user is shown these commands beside each download.";
+                }).join("\n") + "\nThe user is shown these commands beside each download. If they ask for one again later, call show_files with its path.";
                 if (scan.server) text += " Tell them the address it then has. Its data and logs go in ~/.rampart/" + name + "/ on their computer.";
                 if (scan.warnings.length) text += "\nThese lines name a path under process.scriptPath, which cannot be written in " +
                     "a bundle. If the app writes there when it runs (not a test, and not where serverConf.dataRoot is used instead), " +
@@ -414,10 +418,27 @@ function run(turn, name, args, alive, done) {
                   "echo \"Wrote $(wc -c < \"$p\") bytes ($(wc -l < \"$p\") lines) to $p\"";
     } else if (name === "read_file") {
         p = readable(home, args.path);
-        if (!p || p === home) return fail(badPath(home, args.path));
+        if (!p || p === home) return fail(badPath(home, args.path) + (sandbox.tmpInside() ? " or /tmp" : ""));
+        if (IMAGE.test(p) && sandbox.tmpInside() && p.indexOf("/tmp/") === 0) {
+            /* only the sandbox sees its /tmp: a copy in the home, looked at and deleted */
+            if (!conn.vision) return fail("this chat's model cannot see images (copy it to " + home + " and show_files shows it to the user)");
+            var rel = ".cache/looked-at-" + Date.now().toString(36) + "." + p.split(".").pop(), copy = home + "/" + rel;
+            return sandbox.run({ conn: conn, user: user, conv: chat, alive: alive,
+                                 command: "mkdir -p " + quote(home + "/.cache") + " && cp -- " + quote(p) + " " + quote(copy) }, function (r) {
+                if (r.error) return fail(r.error);
+                if (r.exit !== 0) return fail("no such file: " + p);
+                name = "read_file";
+                run(turn, name, { path: copy }, alive, function (a) {
+                    var f = sandbox.filePath(user.username, chat, rel);
+                    try { if (f) rmFile(f); } catch (e) {}
+                    a.content = a.content.split(copy).join(p); a.summary = a.summary.split(copy).join(p);
+                    done(a);
+                });
+            });
+        }
         if (IMAGE.test(p) && p.indexOf(home + "/") === 0) {
-            if (!conn.vision) return fail("this chat's model cannot see images (show_files shows them to the user)");
             var pic = sandbox.filePath(user.username, chat, p.slice(home.length + 1)), ps = pic && stat(pic);
+            if (!conn.vision) return fail("this chat's model cannot see images (show_files shows them to the user)");
             if (!ps) return fail("no such file: " + p);
             if (ps.size > PICTURE_MAX) return fail("the image is over " + (PICTURE_MAX >> 20) + " MB: make a smaller one");
             return done({ content: "[image 1] is " + p, summary: "Looked at " + p, status: "ok",
@@ -473,6 +494,9 @@ function run(turn, name, args, alive, done) {
             if (r.bytes > r.diskLimit)
                 text += "\n\nThe sandbox is over its disk limit (" + Math.round(r.bytes / 1048576) + " of " +
                         Math.round(r.diskLimit / 1048576) + " MB): delete files before writing more.";
+            if (r.tmpFull)
+                text += "\n\nThe sandbox's /tmp is nearly full (" + r.tmpFull[0] + " of " + r.tmpFull[1] + " MB): programs that use it, such as a " +
+                        "browser, will fail. Delete what is not needed there (for example profiles left by stopped browsers).";
             done({ content: text, summary: text.slice(0, 4000), status: ok ? "ok" : "error", files: made });
         });
 }

@@ -3,6 +3,7 @@
 ## Commands
 
     ./studio.sh start | stop | restart | status
+    ./studio.sh start --port 9000 --host 0.0.0.0   # on that address this time (also restart), not studio.conf's
     ./studio.sh adduser NAME [--admin]       # a new account (asks for its password)
     ./studio.sh users                        # the accounts: "name level" (0: administrator)
     ./studio.sh setlevel NAME admin|user     # make an account an administrator, or a user
@@ -25,7 +26,7 @@ has an option that answers it (`./setup.sh --help` lists them all):
 | Whether to install MoMoE | `--momoe`, `--no-momoe` |
 | The code sandbox (Linux) | `--sandbox yes\|no\|remove` |
 
-It looks for Rampart 0.8.2 or newer: the one it chose before (`RAMPART=` in `studio.conf`), `./rampart/`, the `PATH`,
+It looks for Rampart 0.8.4 or newer: the one it chose before (`RAMPART=` in `studio.conf`), `./rampart/`, the `PATH`,
 `~/.rampart/` and `/usr/local/rampart/`, in that order (or set `RAMPART=/path/to/bin/rampart`), and installs missing modules
 into it; if you cannot write to it, it prints the `sudo` command. With none, it installs one into `./rampart/`, without
 changing your `PATH` or shell files. `./setup.sh --own-rampart` does that even when another is found.
@@ -45,9 +46,18 @@ https, GPUs, prompt enhancer, GPU sharing. Many are also changed from the web pa
 | Code sandboxes | `web_server/data/sandbox/` |
 | Rampart for other systems, for single-file apps (may be deleted) | `web_server/data/rampart-builds/` |
 | Logs | `web_server/logs/`, `engine/engine.log` |
-| Chat models | `~/.rampart/models/gen/`, shared with other rampart programs |
+| Chat models | `~/.rampart/models/gen/`, shared with other rampart programs, or `models/gen/` in Rampart Studio's folder (`setup.sh` asks on a first install; `--model-store shared` or `here` changes it later) |
 
 To back up what people made, copy `studio.conf` and `web_server/data/` with Rampart Studio stopped.
+
+### Removing Rampart Studio
+
+    ./studio.sh stop
+    ./setup.sh --no-python --no-weights --sandbox remove     # Linux, if setup changed the system for the code sandbox (it says so)
+
+then delete its folder. That removes the images, chats, accounts, image models, MoMoE, and a rampart that `setup.sh` installed there.
+What stays: chat models kept in `~/.rampart/models` (not those in the folder), a small copy of rampart's model list there, a rampart
+or a MoMoE that was already on the machine, and, where PyTorch or the GPU driver made them, caches such as `~/.triton` and `~/.nv`.
 
 ## Accounts
 

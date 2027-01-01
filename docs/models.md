@@ -7,7 +7,7 @@ top what runs (with its log), with Change settings, Restart and Stop, the GPU me
 below, four tabs (the last with MoMoE installed):
 
 - **Rampart models**: the models downloaded into rampart's model store (`~/.rampart/models/gen`, shared with
-  other rampart programs), then rampart's model catalog (`rampart-models.js`): its chat models, each quant with
+  other rampart programs; or `models/gen` in Rampart Studio's folder, if that was chosen in `setup.sh`), then rampart's model catalog (`rampart-models.js`): its chat models, each quant with
   its size and whether it fits this machine, to download with its projector and draft.
 - **Search Hugging Face**: GGUF models outside the catalog (or paste `org/repo`); downloads go to the store.
 - **On this machine**: models elsewhere on disk. **Scan folder for models** adds every complete, usable GGUF
@@ -76,6 +76,9 @@ with NVIDIA.
   requests, drafting, and so on, with its recommendations; those that do not apply are listed with the reason;
   "Requests at once", `--parallel`, is 1 unless you raise it, for the models whose engine can answer several),
   and checks that the vision encoder and draft are the model's own (`momoe inspect`).
+- **Expert pool** (MoMoE 0.2.0, where MoMoE's own engine runs the model: a Mac, a DGX Spark, some models on a PC): the memory that holds the
+  model's experts. Empty, MoMoE chooses at each start; on a Mac by the memory free at that moment, so closing other programs first
+  makes a model faster. A number of your own stays until the field is emptied.
 - MoMoE runs the models in rampart's store where they are (`--gguf FILE --leave-model-folder`): it writes
   nothing beside them, and keeps what it prepares (the first start of a model, quick for most, minutes for a
   few) in its own folder. Removing a model in Studio removes what MoMoE prepared for it.

@@ -657,21 +657,30 @@ function event(sess, ev) {
     }
 }
 
+/* of the changed files, those someone may want to see: not logs, what databases and caches keep, hidden folders, or browsers'
+   profiles (a server's every request changes its log, and a browser test makes hundreds of files).  show_files shows any */
+var NOISE = /(^|\/)(\.[^\/]+|node_modules|__pycache__)\/|\.(log(\.\w+)?|pid|sock|lock|pyc|mdb|tbl|btr|blb|dct|tok|dlt|upd)$|[.-](wal|shm|journal)$/i;
+function worthShowing(paths) {
+    var profiles = [];
+    paths.forEach(function (f) { var m = /^(.*\/)(Local State|DevToolsActivePort)$/.exec(f); if (m) profiles.push(m[1]); });
+    return paths.filter(function (f) {
+        return !NOISE.test(f) && !profiles.some(function (d) { return f.indexOf(d) === 0; });
+    });
+}
+
 function finish(sess, id, ev) {
     var r = sess.pending[id];
     if (!r) return;
     delete sess.pending[id];
     var s = settings(), after = sizeAndFiles(sess.home), files = [];
-    Object.keys(after.files).forEach(function (f) {
-        if (r.before.files[f] !== after.files[f] && files.length < LISTED_MAX)
-            files.push({ path: f, size: +after.files[f].split(":")[0], changed: !!r.before.files[f] });
-    });
+    worthShowing(Object.keys(after.files).filter(function (f) { return r.before.files[f] !== after.files[f]; })).slice(0, LISTED_MAX)
+        .forEach(function (f) { files.push({ path: f, size: +after.files[f].split(":")[0], changed: !!r.before.files[f] }); });
     var timedOut = ev.why === "time", killed = ev.why === "stopped", diskFull = !!sess.diskFull;
     var memoryKill = !timedOut && !killed && !diskFull && (ev.why === "session" || (ev.sig && ev.sig !== 0));
     var res = { exit: ev.code, signal: ev.sig || null, stdout: r.out.join(""), stderr: "", truncated: !!r.truncated,
                 timedOut: timedOut, killed: killed, diskFull: diskFull, memoryKill: memoryKill, files: files,
                 ms: Date.now() - r.t0, notes: sess.notes, limits: sess.limits, bytes: after.bytes,
-                diskLimit: sess.diskLimit, overAtStart: r.overAtStart };
+                diskLimit: sess.diskLimit, overAtStart: r.overAtStart, tmpFull: ev.tmp || null };
     res.why = timedOut ? "it reached the time limit of " + r.timeout + " s and was stopped" :
               killed ? "the chat was stopped, and the command with it" :
               diskFull ? "it went over the sandbox's disk limit of " + s.disk + " MB and was stopped" :
@@ -970,6 +979,8 @@ module.exports = { settings: settings, mayUse: mayUse, probe: probe, run: run, f
                    startProcess: startProcess, processOutput: processOutput, stopProcess: stopProcess,
                    extendProcess: extendProcess, processes: processes, closeAll: closeAll, upload: upload,
                    fileUrl: fileUrl, zipUrl: zipUrl, entry: entry, archive: archive, list: list, remove: remove, cleanup: cleanup, insideName: insideName,
+                   /* the sandbox's own /tmp (macOS: a folder elsewhere, in TMPDIR) */
+                   tmpInside: function () { return PLATFORM === "macos" ? null : "/tmp"; },
                    rampartInside: function () { return PLATFORM === "macos" ? realPath(process.installPath) : RAMPART_INSIDE; },
                    browsers: browsers, builds: function () { mkdir(BUILDS); return { dir: BUILDS, inside: PLATFORM === "macos" ? realPath(BUILDS) : BUILDS_INSIDE }; },
                    homeInside: homeInside, macLockSocket: macLockSocket,

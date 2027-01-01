@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.8
+
+- **The image model no longer always loads when Rampart Studio starts.** Like the chat model, it loads again if it was loaded when Studio
+  stopped; otherwise with the first image, or with Load on the Models page. Where the two take turns on one GPU, only the chat model comes back.
+- **Downloads are easier to find in Chat.** Files and apps the assistant offers are listed again under its answer, and when it names one offered
+  earlier in the chat, the name is its download link.
+- **Code sandbox:** logs, database files and browser profiles that a command changes are no longer listed in the chat; the assistant is told when
+  the sandbox's `/tmp` is nearly full, and can read files (and look at pictures) there.
+- **Rampart 0.8.4 or newer is needed.** With older ones, a browser test that failed left Chrome running and its profile behind, until the
+  sandbox's `/tmp` was full and no browser started any more. `./upgrade.sh` brings it, or says how.
+- **Where chat models are kept is a choice** when `setup.sh` first installs Rampart Studio: `~/.rampart/models`, shared with other Rampart apps
+  (preferred), or `models` in Rampart Studio's folder, so that deleting the folder removes them too. Later: `./setup.sh --model-store shared` or `here`.
+- **MoMoE 0.2.0:** the start dialog can set the **expert pool**, the memory that holds a model's experts (on a Mac above all: MoMoE otherwise
+  chooses it anew at each start, and the speed changes with it), and offers each model's full context (Qwen4: 1M).
+- `./studio.sh start --port 9000 --host 0.0.0.0` (or `restart`; either one) uses another web address than `studio.conf`'s, until the next start.
+- **Drafters are recognised by name** wherever the kind stands in it (`X-MTP-draft.gguf`, `X-DFlash2-Q4_K_M.gguf`), not listed as models, and
+  the start dialog offers those named for the model or for the one it was made from. One that MoMoE cannot use is replaced by one it can.
+- **Qwen4's Update its draft layer** now shows on a Mac too (MoMoE models tab).
+
 ## 0.1.7
 
 ### New: apps to take away
