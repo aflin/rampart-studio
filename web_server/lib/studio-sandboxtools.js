@@ -266,6 +266,13 @@ function howToRun(platform, file, server) {
                    (server ? me + " --help lists its options, e.g. --port and --host; " + me + " stop stops it." : "") };
 }
 
+/* said to the model of a macOS bundle: the page shows the commands at the download, but an answer without them reads as if the
+   file could just be opened */
+function macAdvice(file) {
+    return " For macOS, your answer must give these commands itself, in a code block, and say that macOS refuses to open the downloaded " +
+           "file without the xattr line:\n" + howToRun("macos-", file, false).cmd;
+}
+
 /* the bundle_app tool: look (in the sandbox) at what the app needs, fetch Rampart for the systems (outside), build (inside) */
 function bundle(turn, home, args, alive, done) {
     var app = insidePath(home, args.path), names = Object.keys(builds.PLATFORMS), b = sandbox.builds();
@@ -301,6 +308,7 @@ function bundle(turn, home, args, alive, done) {
                            "in the folder it is in: `" + how.cmd.replace(/\n/g, "; ") + "`. " + how.note;
                 }).join("\n") + "\nThe user is shown these commands beside each download. If they ask for one again later, call show_files with its path.";
                 if (scan.server) text += " Tell them the address it then has. Its data and logs go in ~/.rampart/" + name + "/ on their computer.";
+                o.made.filter(function (m) { return /^macos/.test(m.platform); }).slice(0, 1).forEach(function (m) { text += macAdvice(m.path.replace(/^.*\//, "")); });
                 if (scan.warnings.length) text += "\nThese lines name a path under process.scriptPath, which cannot be written in " +
                     "a bundle. If the app writes there when it runs (not a test, and not where serverConf.dataRoot is used instead), " +
                     "change them and bundle again:\n" + scan.warnings.join("\n");
@@ -376,7 +384,9 @@ function run(turn, name, args, alive, done) {
         if (!shown.length) return fail("nothing to show: " + missing.join(", ") + " not found in " + home);
         return done({ content: "Shown to the user: " + shown.map(function (f) {
                           return f.path + (f.folder ? " (folder, as .zip and .tar.gz)" : ""); }).join(", ") +
-                          (missing.length ? ". Not found: " + missing.join(", ") : ""),
+                          (missing.length ? ". Not found: " + missing.join(", ") : "") +
+                          shown.filter(function (f) { return f.run && f.run.system === SYSTEM.macos; }).slice(0, 1)
+                               .map(function (f) { return "." + macAdvice(f.path.replace(/^.*\//, "")); }).join(""),
                       summary: "Shown: " + shown.map(function (f) { return f.path; }).join(", "),
                       status: "ok", files: shown });
     }

@@ -6,6 +6,7 @@
   stopped; otherwise with the first image, or with Load on the Models page. Where the two take turns on one GPU, only the chat model comes back.
 - **Downloads are easier to find in Chat.** Files and apps the assistant offers are listed again under its answer, and when it names one offered
   earlier in the chat, the name is its download link.
+- With a single-file app for macOS the assistant now says how to open it: macOS blocks the downloaded file until its `xattr` command is run.
 - **Code sandbox:** logs, database files and browser profiles that a command changes are no longer listed in the chat; the assistant is told when
   the sandbox's `/tmp` is nearly full, and can read files (and look at pictures) there.
 - **Rampart 0.8.4 or newer is needed.** With older ones, a browser test that failed left Chrome running and its profile behind, until the
